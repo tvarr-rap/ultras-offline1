@@ -36,6 +36,7 @@ function defaultState() {
       club,
       score: 0,
       glue: 5,
+      paint: 3,
       heat: 0,
     },
     selectedSticker: 'sbg1',
@@ -46,6 +47,8 @@ function defaultState() {
 }
 
 let state = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || defaultState();
+state.player.paint ??= 3;
+
 function save() {
   localStorage.setItem(SAVE_KEY, JSON.stringify(state));
 }
@@ -58,6 +61,7 @@ function renderHud() {
   document.getElementById('userInfo').textContent = `${p.name} [${p.club.toUpperCase()}]`;
   document.getElementById('scoreEl').textContent = p.score;
   document.getElementById('glueEl').textContent = p.glue;
+  document.getElementById('paintEl').textContent = p.paint ?? 0;
   document.getElementById('heatEl').textContent = p.heat;
 }
 
@@ -106,7 +110,7 @@ function renderPoints() {
 
   fakeMap.markersLayer.clearLayers();
   for (const p of state.points) {
-    const color = CLUB_COLORS[p.active_club] || '#fff';
+    const color = CLUB_COLORS[p.active_club] || '#94a3b8';
     const fallback = stickerFallbackUrl(p.active_sticker);
     const icon = L.divIcon({
       className: '',
@@ -135,11 +139,15 @@ function onPointClick(point) {
   const canvas = document.getElementById('slapCanvas');
   modal.classList.remove('hidden');
 
+  const clubColor = CLUB_COLORS[state.player.club] || '#38bdf8';
+
   cleanup3D = startSlap3D({
     canvas,
     surface: point.surface,
     targetSticker: point.active_sticker,
     newSticker: code,
+    clubColor,
+    canSpray: (state.player.paint || 0) > 0,
     onComplete: ({ coverage, heatGain }) => {
       cleanup3D?.();
       cleanup3D = null;
@@ -157,6 +165,39 @@ function onPointClick(point) {
       save();
       renderHud();
       renderInventory();
+      renderPoints();
+      renderLogs();
+    },
+    onRipped: ({ rippedPct }) => {
+      cleanup3D?.();
+      cleanup3D = null;
+      modal.classList.add('hidden');
+
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club, ripped: true });
+      point.active_club = 'neutral';
+      const bonus = Math.round(rippedPct * 0.5);
+      state.player.score += bonus;
+      state.logs.unshift(`Содрал ключом «${point.title}» (${rippedPct}%, +${bonus} pts)`);
+
+      save();
+      renderHud();
+      renderPoints();
+      renderLogs();
+    },
+    onTagged: ({ sprayPct }) => {
+      cleanup3D?.();
+      cleanup3D = null;
+      modal.classList.add('hidden');
+
+      state.player.paint = Math.max(0, (state.player.paint || 0) - 1);
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club, tagged: true });
+      point.active_club = state.player.club;
+      const pts = Math.max(15, Math.round(sprayPct * 0.9));
+      state.player.score += pts;
+      state.logs.unshift(`Затегал «${point.title}» (${sprayPct}%, +${pts} pts)`);
+
+      save();
+      renderHud();
       renderPoints();
       renderLogs();
     },
@@ -202,6 +243,7 @@ document.getElementById('swapBtn').onclick = () => {
 document.getElementById('respawnBtn').onclick = () => {
   state.points = generateEnemyPoints(state.player.club, 6);
   state.player.glue = Math.max(state.player.glue, 3);
+  state.player.paint = Math.max(state.player.paint || 0, 2);
   save();
   renderPoints();
   renderHud();
