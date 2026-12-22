@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Ultras Territory (Offline)</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="hud">
+    <div id="userInfo">Игрок</div>
+    <div class="stats">
+      <span id="scoreEl">0</span> pts · <span id="glueEl">5</span> клей · <span id="heatEl">0</span>% палево
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="map" class="active">Карта</button>
+    <button data-tab="inv">Альбом</button>
+    <button data-tab="trades">Обмен</button>
+    <button id="respawnBtn">Новый движ</button>
+  </nav>
+
+  <main id="tab-map" class="panel active">
+    <div id="map"></div>
+  </main>
+
+  <main id="tab-inv" class="panel">
+    <div id="invGrid" class="grid"></div>
+  </main>
+
+  <main id="tab-trades" class="panel">
+    <div class="trade-form">
+      <select id="offerSelect"></select>
+      <span>⇄</span>
+      <select id="wantSelect"></select>
+      <button id="swapBtn">Махнуться</button>
+    </div>
+    <div id="tradeHint" class="hint">Локальный обмен с ботами фракций (без сервера).</div>
+    <div id="tradeLog"></div>
+    <button id="resetSaveBtn" class="danger">Сбросить сейв</button>
+  </main>
+
+  <div id="slapModal" class="modal hidden">
+    <div class="slap-hud">
+      <div id="slapPhase">Фаза 1</div>
+      <div id="slapHeatBar">Палево: 0%</div>
+      <button id="slapCancelBtn">Отмена</button>
+    </div>
+    <canvas id="slapCanvas"></canvas>
+    <div class="slap-actions">
+      <button id="slapConfirmBtn" disabled>Закрепить</button>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
