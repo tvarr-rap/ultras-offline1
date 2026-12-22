@@ -9,11 +9,35 @@ const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
 
+function stickerFallbackUrl(code) {
+  const colors = { sbg: '#38bdf8', kb: '#ef4444', ks: '#3b82f6' };
+  const club = code.slice(0, 3);
+  const bg = colors[club] || '#64748b';
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#0c0d10';
+  ctx.font = 'bold 54px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(code.toUpperCase(), 128, 128);
+  return c.toDataURL('image/png');
+}
+
 function defaultState() {
   const club = 'sbg';
   const inv = Object.fromEntries(CATALOG.map(k => [k, 2]));
   return {
-    player: { name: tg?.initDataUnsafe?.user?.username || 'local_player', club, score: 0, glue: 5, heat: 0 },
+    player: {
+      name: tg?.initDataUnsafe?.user?.username || 'local_player',
+      club,
+      score: 0,
+      glue: 5,
+      heat: 0,
+    },
     selectedSticker: 'sbg1',
     inventory: inv,
     points: generateEnemyPoints(club, 6),
@@ -22,7 +46,9 @@ function defaultState() {
 }
 
 let state = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || defaultState();
-function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); }
+function save() {
+  localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+}
 
 const fakeMap = createFakeMap('map');
 let cleanup3D = null;
@@ -38,14 +64,32 @@ function renderHud() {
 function renderInventory() {
   const grid = document.getElementById('invGrid');
   grid.innerHTML = '';
+
   for (const code of CATALOG) {
     const qty = state.inventory[code] || 0;
     const card = document.createElement('div');
     card.className = 'card' + (state.selectedSticker === code ? ' selected' : '');
-    card.innerHTML = `<img src="./stickers/${code}.png" /><div>${code} ×${qty}</div>`;
-    card.onclick = () => { state.selectedSticker = code; save(); renderInventory(); };
+
+    const img = document.createElement('img');
+    img.src = `./stickers/${code}.png`;
+    img.alt = code;
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = stickerFallbackUrl(code);
+    };
+
+    const label = document.createElement('div');
+    label.textContent = `${code} ×${qty}`;
+
+    card.append(img, label);
+    card.onclick = () => {
+      state.selectedSticker = code;
+      save();
+      renderInventory();
+    };
     grid.appendChild(card);
   }
+
   const opts = CATALOG.map(c => `<option value="${c}">${c} (${state.inventory[c] || 0})</option>`).join('');
   document.getElementById('offerSelect').innerHTML = opts;
   document.getElementById('wantSelect').innerHTML = opts;
@@ -63,11 +107,16 @@ function renderPoints() {
   fakeMap.markersLayer.clearLayers();
   for (const p of state.points) {
     const color = CLUB_COLORS[p.active_club] || '#fff';
+    const fallback = stickerFallbackUrl(p.active_sticker);
     const icon = L.divIcon({
       className: '',
       html: `
         <div style="position:relative;width:48px;height:48px;">
-          <img src="./stickers/${p.active_sticker}.png" style="width:48px;height:48px;border-radius:8px;border:3px solid ${color};" />
+          <img
+            src="./stickers/${p.active_sticker}.png"
+            onerror="this.onerror=null;this.src='${fallback}';"
+            style="width:48px;height:48px;border-radius:8px;border:3px solid ${color};object-fit:cover;"
+          />
           <span style="position:absolute;bottom:-6px;right:-6px;background:#0c0d10;color:${color};font-size:10px;font-weight:800;padding:1px 4px;border-radius:4px;border:1px solid ${color};">${p.active_club.toUpperCase()}</span>
         </div>`,
     });
@@ -93,7 +142,9 @@ function onPointClick(point) {
     newSticker: code,
     onComplete: ({ coverage, heatGain }) => {
       cleanup3D?.();
+      cleanup3D = null;
       modal.classList.add('hidden');
+
       state.inventory[code] -= 1;
       point.layers.push({ sticker: point.active_sticker, club: point.active_club });
       point.active_sticker = code;
@@ -102,11 +153,28 @@ function onPointClick(point) {
       state.player.heat = Math.min(100, state.player.heat + heatGain);
       state.player.score += Math.max(10, Math.round(coverage * 100));
       state.logs.unshift(`Переклеил «${point.title}» на ${code} (+${Math.round(coverage * 100)} pts)`);
+
       save();
       renderHud();
       renderInventory();
       renderPoints();
       renderLogs();
+    },
+    onBusted: () => {
+      cleanup3D?.();
+      cleanup3D = null;
+      modal.classList.add('hidden');
+
+      localStorage.removeItem(SAVE_KEY);
+      state = defaultState();
+      save();
+
+      renderHud();
+      renderInventory();
+      renderPoints();
+      renderLogs();
+
+      document.getElementById('bustModal').classList.remove('hidden');
     },
   });
 }
@@ -151,7 +219,12 @@ document.getElementById('resetSaveBtn').onclick = () => {
 
 document.getElementById('slapCancelBtn').onclick = () => {
   cleanup3D?.();
+  cleanup3D = null;
   document.getElementById('slapModal').classList.add('hidden');
+};
+
+document.getElementById('bustRestartBtn').onclick = () => {
+  document.getElementById('bustModal').classList.add('hidden');
 };
 
 document.querySelectorAll('.tabs button[data-tab]').forEach(btn => {
