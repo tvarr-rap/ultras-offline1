@@ -18,24 +18,180 @@ function stickerFallbackUrl(code) {
   return c.toDataURL('image/png');
 }
 
-function loadStickerTexture(code) {
-  const tex = new THREE.Texture();
+function loadStickerImage(code, onReady) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    tex.image = img;
-    tex.needsUpdate = true;
-  };
+  img.onload = () => onReady(img);
   img.onerror = () => {
     const fb = new Image();
-    fb.onload = () => {
-      tex.image = fb;
-      tex.needsUpdate = true;
-    };
+    fb.onload = () => onReady(fb);
     fb.src = stickerFallbackUrl(code);
   };
   img.src = `./stickers/${code}.png`;
+}
+
+function loadStickerTexture(code) {
+  const tex = new THREE.Texture();
+  loadStickerImage(code, img => {
+    tex.image = img;
+    tex.needsUpdate = true;
+  });
   return tex;
+}
+
+function createRippedStickerCanvas(code, onUpdate) {
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cctx = colorCanvas.getContext('2d');
+
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = size;
+  maskCanvas.height = size;
+  const mctx = maskCanvas.getContext('2d');
+  mctx.fillStyle = '#fff';
+  mctx.fillRect(0, 0, size, size);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = size;
+  outCanvas.height = size;
+  const octx = outCanvas.getContext('2d');
+
+  const texture = new THREE.CanvasTexture(outCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+
+  function recomposite() {
+    octx.clearRect(0, 0, size, size);
+    octx.drawImage(colorCanvas, 0, 0);
+    octx.globalCompositeOperation = 'destination-in';
+    octx.drawImage(maskCanvas, 0, 0);
+    octx.globalCompositeOperation = 'source-over';
+    texture.needsUpdate = true;
+    onUpdate?.();
+  }
+
+  loadStickerImage(code, img => {
+    cctx.drawImage(img, 0, 0, size, size);
+    recomposite();
+  });
+
+  function scratchSegment(u0, v0, u1, v1) {
+    const x0 = u0 * size, y0 = (1 - v0) * size;
+    const x1 = u1 * size, y1 = (1 - v1) * size;
+    const dx = x1 - x0, dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(dist / 6));
+
+    mctx.save();
+    mctx.globalCompositeOperation = 'destination-out';
+    mctx.lineCap = 'round';
+    mctx.lineJoin = 'round';
+
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = x0 + dx * t;
+      const cy = y0 + dy * t;
+
+      const baseR = 14 + Math.random() * 14;
+      mctx.beginPath();
+      const teeth = 10;
+      for (let k = 0; k <= teeth; k++) {
+        const ang = (k / teeth) * Math.PI * 2;
+        const jag = 0.55 + Math.random() * 0.85;
+        const rx = cx + Math.cos(ang) * baseR * jag;
+        const ry = cy + Math.sin(ang) * baseR * jag;
+        if (k === 0) mctx.moveTo(rx, ry);
+        else mctx.lineTo(rx, ry);
+      }
+      mctx.closePath();
+      mctx.fillStyle = `rgba(0,0,0,${0.72 + Math.random() * 0.28})`;
+      mctx.fill();
+
+      for (let s = 0; s < 4; s++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = baseR * (0.7 + Math.random() * 1.1);
+        mctx.beginPath();
+        mctx.arc(
+          cx + Math.cos(ang) * rad,
+          cy + Math.sin(ang) * rad,
+          2 + Math.random() * 6,
+          0,
+          Math.PI * 2
+        );
+        mctx.fillStyle = `rgba(0,0,0,${0.35 + Math.random() * 0.45})`;
+        mctx.fill();
+      }
+    }
+    mctx.restore();
+    recomposite();
+  }
+
+  function getRippedRatio() {
+    const data = mctx.getImageData(0, 0, size, size).data;
+    let transparent = 0;
+    const stepPx = 16;
+    let total = 0;
+    for (let i = 3; i < data.length; i += 4 * stepPx) {
+      total++;
+      if (data[i] < 40) transparent++;
+    }
+    return transparent / Math.max(1, total);
+  }
+
+  return { texture, scratchSegment, getRippedRatio };
+}
+
+function createSprayOverlayCanvas(colorHex, onUpdate) {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+
+  let coveredEstimate = 0;
+
+  function sprayAt(u, v, pressure = 1) {
+    const x = u * size;
+    const y = (1 - v) * size;
+
+    const r = 24 + pressure * 14;
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+    grad.addColorStop(0, `${colorHex}d9`);
+    grad.addColorStop(0.55, `${colorHex}66`);
+    grad.addColorStop(1, `${colorHex}00`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `${colorHex}99`;
+    for (let i = 0; i < 18; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.random() * r * 1.25;
+      ctx.fillRect(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 2, 2);
+    }
+
+    if (Math.random() < 0.22 * pressure) {
+      const dripLen = 14 + Math.random() * 44;
+      ctx.strokeStyle = `${colorHex}b8`;
+      ctx.lineWidth = 2 + Math.random() * 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + (Math.random() - 0.5) * 14, y);
+      ctx.lineTo(x + (Math.random() - 0.5) * 18, y + dripLen);
+      ctx.stroke();
+    }
+
+    coveredEstimate = Math.min(100, coveredEstimate + 1.4 * pressure);
+    texture.needsUpdate = true;
+    onUpdate?.(Math.round(coveredEstimate));
+  }
+
+  return { texture, sprayAt, getPct: () => Math.round(coveredEstimate) };
 }
 
 function makeBrickTextures() {
@@ -124,11 +280,66 @@ function makeSkyTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+function createHouseKeyMesh() {
+  const group = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0xdbeafe,
+    metalness: 0.85,
+    roughness: 0.25,
+  });
+
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 10, 20), metal);
+  bow.position.set(0, -0.35, 0);
+  group.add(bow);
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.65, 10), metal);
+  shaft.position.set(0, 0.08, 0);
+  group.add(shaft);
+
+  for (let i = 0; i < 3; i++) {
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.04), metal);
+    tooth.position.set(0.08, 0.22 + i * 0.11, 0);
+    group.add(tooth);
+  }
+
+  group.rotation.z = -Math.PI / 5;
+  group.visible = false;
+  return group;
+}
+
+function createSprayCanMesh(colorHex) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.11, 0.56, 16),
+    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.2 })
+  );
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.075, 0.11, 14),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 })
+  );
+  cap.position.y = 0.33;
+  group.add(body, cap);
+  group.rotation.z = -Math.PI / 6;
+  group.visible = false;
+  return group;
+}
+
 function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
-export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComplete, onBusted }) {
+export function startSlap3D({
+  canvas,
+  surface,
+  targetSticker,
+  newSticker,
+  clubColor = '#38bdf8',
+  canSpray = true,
+  onComplete,
+  onRipped,
+  onTagged,
+  onBusted,
+}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
@@ -196,16 +407,53 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
   rightBlock.position.set(7.5, 1.2, 2.2);
   scene.add(leftBlock, rightBlock);
 
+  const stickerSize = 1.45;
+  const stickerCenterY = 0.25;
+  const stickerZ = wallZ + 0.19;
+  let rippedPct = 0;
+  let sprayPct = 0;
+
+  const ripped = createRippedStickerCanvas(targetSticker, () => {
+    rippedPct = Math.round(ripped.getRippedRatio() * 100);
+    if (step === 'rip') syncUi();
+  });
+
   const oldPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.45, 1.45),
+    new THREE.PlaneGeometry(stickerSize, stickerSize),
     new THREE.MeshBasicMaterial({
-      map: loadStickerTexture(targetSticker),
+      map: ripped.texture,
+      transparent: true,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
   );
-  oldPlane.position.set(0, 0.25, wallZ + 0.19);
+  oldPlane.position.set(0, stickerCenterY, stickerZ);
   scene.add(oldPlane);
+
+  const spray = createSprayOverlayCanvas(clubColor, pct => {
+    sprayPct = pct;
+    if (step === 'spray') syncUi();
+  });
+
+  const sprayPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(stickerSize, stickerSize),
+    new THREE.MeshBasicMaterial({
+      map: spray.texture,
+      transparent: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  sprayPlane.position.set(0, stickerCenterY, stickerZ + 0.008);
+  scene.add(sprayPlane);
+
+  const keyMesh = createHouseKeyMesh();
+  keyMesh.position.set(0, stickerCenterY, stickerZ + 0.28);
+  scene.add(keyMesh);
+
+  const canMesh = createSprayCanMesh(clubColor);
+  canMesh.position.set(0, stickerCenterY, stickerZ + 0.36);
+  scene.add(canMesh);
 
   const stickerGroup = new THREE.Group();
   const frontMesh = new THREE.Mesh(
@@ -235,23 +483,56 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
   let step = 'flip_to_back';
   let rotY = 0;
   let peelProgress = 0;
-  let aimX = 0, aimY = 0.25;
+  let aimX = 0, aimY = stickerCenterY;
   let scouted = false;
   let scoutTimer = 0;
+  let lastUv = null;
   let lastX = null, lastY = null, rafId = 0;
   let slapAnim = null;
 
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+
   const phaseEl = document.getElementById('slapPhase');
   const heatEl = document.getElementById('slapHeatBar');
+  const keyRipBtn = document.getElementById('keyRipBtn');
+  const sprayBtn = document.getElementById('sprayBtn');
   const peelBtn = document.getElementById('peelBtn');
   const scoutBtn = document.getElementById('scoutBtn');
   const confirmBtn = document.getElementById('slapConfirmBtn');
 
   function syncUi() {
-    peelBtn.classList.toggle('hidden', step !== 'peel_ready');
-    scoutBtn.disabled = step !== 'aim' || scouted;
+    const isRip = step === 'rip';
+    const isSpray = step === 'spray';
+
+    keyRipBtn.classList.toggle('key-active', isRip);
+    keyRipBtn.textContent = isRip ? `Снять остатки (${rippedPct}%)` : 'Содрать ключом';
+    keyRipBtn.disabled = step === 'scouting' || step === 'slapping';
+
+    sprayBtn.classList.toggle('spray-active', isSpray);
+    sprayBtn.textContent = isSpray ? `Зафиксировать тег (${sprayPct}%)` : 'Затегать баллоном';
+    sprayBtn.disabled = step === 'scouting' || step === 'slapping';
+
+    stickerGroup.visible = !isRip && !isSpray;
+    keyMesh.visible = isRip;
+    canMesh.visible = isSpray;
+
+    peelBtn.classList.toggle('hidden', isRip || isSpray || step !== 'peel_ready');
+    scoutBtn.disabled = isRip || isSpray || step !== 'aim' || scouted;
     scoutBtn.textContent = scouted ? 'Осмотрено' : 'Осмотреться';
-    confirmBtn.disabled = step !== 'aim';
+    confirmBtn.disabled = isRip || isSpray || step !== 'aim';
+
+    if (isRip) {
+      phaseEl.textContent = `Ключ в руке — веди по стикеру рваными свайпами (${rippedPct}%)`;
+      heatEl.textContent = rippedPct >= 65 ? 'Готово к срыву' : 'Нужно содрать от 65%';
+      return;
+    }
+
+    if (isSpray) {
+      phaseEl.textContent = `Баллон в руке — закрашивай стикер свайпами (${sprayPct}%)`;
+      heatEl.textContent = sprayPct >= 35 ? 'Тег читается' : 'Нужно покрыть от 35%';
+      return;
+    }
 
     if (step === 'flip_to_back') {
       phaseEl.textContent = `1. Покрути стикер на белую сторону (${Math.round((rotY / Math.PI) * 100)}%)`;
@@ -274,15 +555,53 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
     heatEl.textContent = scouted ? 'Проверка: чисто' : 'Проверка: не смотрел';
   }
 
+  function hitStickerUv(clientX, clientY, toolMesh) {
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects([sprayPlane, oldPlane], false);
+    if (!hits.length) return null;
+    const hit = hits[0];
+    toolMesh.position.copy(hit.point).add(new THREE.Vector3(0.08, -0.06, 0.28));
+    return hit.uv;
+  }
+
   function onDown(e) {
     const p = e.touches ? e.touches[0] : e;
     lastX = p.clientX;
     lastY = p.clientY;
+    if (step === 'rip') {
+      lastUv = hitStickerUv(p.clientX, p.clientY, keyMesh);
+    } else if (step === 'spray') {
+      const uv = hitStickerUv(p.clientX, p.clientY, canMesh);
+      if (uv) spray.sprayAt(uv.x, uv.y, 1.15);
+    }
   }
 
   function onMove(e) {
     if (lastX === null || slapAnim || step === 'scouting') return;
     const p = e.touches ? e.touches[0] : e;
+
+    if (step === 'rip') {
+      const uv = hitStickerUv(p.clientX, p.clientY, keyMesh);
+      if (uv && lastUv) {
+        ripped.scratchSegment(lastUv.x, lastUv.y, uv.x, uv.y);
+      }
+      lastUv = uv;
+      lastX = p.clientX;
+      lastY = p.clientY;
+      return;
+    }
+
+    if (step === 'spray') {
+      const uv = hitStickerUv(p.clientX, p.clientY, canMesh);
+      if (uv) spray.sprayAt(uv.x, uv.y, 1.15);
+      lastX = p.clientX;
+      lastY = p.clientY;
+      return;
+    }
+
     const dx = (p.clientX - lastX) / canvas.clientWidth;
     const dy = (p.clientY - lastY) / canvas.clientHeight;
     lastX = p.clientX;
@@ -324,6 +643,46 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
   function onUp() {
     lastX = null;
     lastY = null;
+    lastUv = null;
+  }
+
+  function onKeyRipClick() {
+    if (step === 'scouting' || step === 'slapping') return;
+    if (step !== 'rip') {
+      step = 'rip';
+      syncUi();
+      return;
+    }
+    if (rippedPct < 65) {
+      alert(`Содрано только ${rippedPct}%. Проведи ключом ещё по остаткам стикера.`);
+      return;
+    }
+    cleanup();
+    onRipped?.({ rippedPct });
+  }
+
+  function onSprayClick() {
+    if (step === 'scouting' || step === 'slapping') return;
+    if (step !== 'spray') {
+      if (!canSpray) {
+        alert('Кончился баллон краски.');
+        return;
+      }
+      step = 'spray';
+      syncUi();
+      return;
+    }
+    if (sprayPct < 35) {
+      alert(`Покрыто только ${sprayPct}%. Залей стикер краской хотя бы на 35%.`);
+      return;
+    }
+    if (!scouted && Math.random() < 0.5) {
+      cleanup();
+      onBusted?.();
+      return;
+    }
+    cleanup();
+    onTagged?.({ sprayPct });
   }
 
   function onPeelClick() {
@@ -351,7 +710,7 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
     step = 'slapping';
     const startPos = stickerGroup.position.clone();
     const targetPos = new THREE.Vector3(aimX, aimY, wallZ + 0.205);
-    const coverage = Math.max(0.2, Math.min(1, 1 - Math.hypot(aimX, aimY - 0.25) / 1.7));
+    const coverage = Math.max(0.2, Math.min(1, 1 - Math.hypot(aimX, aimY - stickerCenterY) / 1.7));
     slapAnim = { t: 0, startPos, targetPos, coverage };
     syncUi();
   }
@@ -359,6 +718,8 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
   canvas.addEventListener('pointerdown', onDown);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  keyRipBtn.addEventListener('click', onKeyRipClick);
+  sprayBtn.addEventListener('click', onSprayClick);
   peelBtn.addEventListener('click', onPeelClick);
   scoutBtn.addEventListener('click', onScoutClick);
   confirmBtn.addEventListener('click', onConfirm);
@@ -400,9 +761,17 @@ export function startSlap3D({ canvas, surface, targetSticker, newSticker, onComp
     canvas.removeEventListener('pointerdown', onDown);
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
+    keyRipBtn.removeEventListener('click', onKeyRipClick);
+    sprayBtn.removeEventListener('click', onSprayClick);
     peelBtn.removeEventListener('click', onPeelClick);
     scoutBtn.removeEventListener('click', onScoutClick);
     confirmBtn.removeEventListener('click', onConfirm);
+    keyMesh.visible = false;
+    canMesh.visible = false;
+    keyRipBtn.classList.remove('key-active');
+    keyRipBtn.textContent = 'Содрать ключом';
+    sprayBtn.classList.remove('spray-active');
+    sprayBtn.textContent = 'Затегать баллоном';
     peelBtn.classList.add('hidden');
     scoutBtn.disabled = true;
     scoutBtn.textContent = 'Осмотреться';
