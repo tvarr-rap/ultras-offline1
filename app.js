@@ -1,0 +1,170 @@
+import { CLUB_COLORS, CLUB_PACKS, createFakeMap, generateEnemyPoints } from './fake_map.js';
+import { startSlap3D } from './slap3d.js';
+
+const L = window.L;
+const SAVE_KEY = 'ultras_offline_v1';
+const CATALOG = Object.values(CLUB_PACKS).flat();
+
+const tg = window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
+function defaultState() {
+  const club = 'sbg';
+  const inv = Object.fromEntries(CATALOG.map(k => [k, 2]));
+  return {
+    player: { name: tg?.initDataUnsafe?.user?.username || 'local_player', club, score: 0, glue: 5, heat: 0 },
+    selectedSticker: 'sbg1',
+    inventory: inv,
+    points: generateEnemyPoints(club, 6),
+    logs: [],
+  };
+}
+
+let state = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || defaultState();
+function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); }
+
+const fakeMap = createFakeMap('map');
+let cleanup3D = null;
+
+function renderHud() {
+  const p = state.player;
+  document.getElementById('userInfo').textContent = `${p.name} [${p.club.toUpperCase()}]`;
+  document.getElementById('scoreEl').textContent = p.score;
+  document.getElementById('glueEl').textContent = p.glue;
+  document.getElementById('heatEl').textContent = p.heat;
+}
+
+function renderInventory() {
+  const grid = document.getElementById('invGrid');
+  grid.innerHTML = '';
+  for (const code of CATALOG) {
+    const qty = state.inventory[code] || 0;
+    const card = document.createElement('div');
+    card.className = 'card' + (state.selectedSticker === code ? ' selected' : '');
+    card.innerHTML = `<img src="./stickers/${code}.png" /><div>${code} ×${qty}</div>`;
+    card.onclick = () => { state.selectedSticker = code; save(); renderInventory(); };
+    grid.appendChild(card);
+  }
+  const opts = CATALOG.map(c => `<option value="${c}">${c} (${state.inventory[c] || 0})</option>`).join('');
+  document.getElementById('offerSelect').innerHTML = opts;
+  document.getElementById('wantSelect').innerHTML = opts;
+}
+
+function renderPoints() {
+  const now = Date.now();
+  state.points = state.points.filter(p => p.expires_at > now);
+  const enemies = state.points.filter(p => p.active_club !== state.player.club).length;
+  if (enemies < 4) {
+    state.points.push(...generateEnemyPoints(state.player.club, 4 - enemies));
+  }
+  save();
+
+  fakeMap.markersLayer.clearLayers();
+  for (const p of state.points) {
+    const color = CLUB_COLORS[p.active_club] || '#fff';
+    const icon = L.divIcon({
+      className: '',
+      html: `
+        <div style="position:relative;width:48px;height:48px;">
+          <img src="./stickers/${p.active_sticker}.png" style="width:48px;height:48px;border-radius:8px;border:3px solid ${color};" />
+          <span style="position:absolute;bottom:-6px;right:-6px;background:#0c0d10;color:${color};font-size:10px;font-weight:800;padding:1px 4px;border-radius:4px;border:1px solid ${color};">${p.active_club.toUpperCase()}</span>
+        </div>`,
+    });
+    const m = L.marker([p.y, p.x], { icon }).addTo(fakeMap.markersLayer);
+    m.on('click', () => onPointClick(p));
+  }
+}
+
+function onPointClick(point) {
+  if (point.active_club === state.player.club) return alert('Тут уже твой стикер.');
+  const code = state.selectedSticker;
+  if ((state.inventory[code] || 0) < 1) return alert('Нет выбранного стикера в альбоме.');
+  if (state.player.glue < 1) return alert('Кончился клей.');
+
+  const modal = document.getElementById('slapModal');
+  const canvas = document.getElementById('slapCanvas');
+  modal.classList.remove('hidden');
+
+  cleanup3D = startSlap3D({
+    canvas,
+    surface: point.surface,
+    targetSticker: point.active_sticker,
+    newSticker: code,
+    onComplete: ({ coverage, heatGain }) => {
+      cleanup3D?.();
+      modal.classList.add('hidden');
+      state.inventory[code] -= 1;
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club });
+      point.active_sticker = code;
+      point.active_club = state.player.club;
+      state.player.glue -= 1;
+      state.player.heat = Math.min(100, state.player.heat + heatGain);
+      state.player.score += Math.max(10, Math.round(coverage * 100));
+      state.logs.unshift(`Переклеил «${point.title}» на ${code} (+${Math.round(coverage * 100)} pts)`);
+      save();
+      renderHud();
+      renderInventory();
+      renderPoints();
+      renderLogs();
+    },
+  });
+}
+
+function renderLogs() {
+  document.getElementById('tradeLog').innerHTML = state.logs
+    .slice(0, 20)
+    .map(l => `<div class="log-row">${l}</div>`)
+    .join('');
+}
+
+document.getElementById('swapBtn').onclick = () => {
+  const offer = document.getElementById('offerSelect').value;
+  const want = document.getElementById('wantSelect').value;
+  if (offer === want) return alert('Выбери разные стикеры.');
+  if ((state.inventory[offer] || 0) < 1) return alert('Нет стикера для обмена.');
+  state.inventory[offer] -= 1;
+  state.inventory[want] = (state.inventory[want] || 0) + 1;
+  state.logs.unshift(`Обменял ${offer} → ${want}`);
+  save();
+  renderInventory();
+  renderLogs();
+};
+
+document.getElementById('respawnBtn').onclick = () => {
+  state.points = generateEnemyPoints(state.player.club, 6);
+  state.player.glue = Math.max(state.player.glue, 3);
+  save();
+  renderPoints();
+  renderHud();
+};
+
+document.getElementById('resetSaveBtn').onclick = () => {
+  localStorage.removeItem(SAVE_KEY);
+  state = defaultState();
+  save();
+  renderHud();
+  renderInventory();
+  renderPoints();
+  renderLogs();
+};
+
+document.getElementById('slapCancelBtn').onclick = () => {
+  cleanup3D?.();
+  document.getElementById('slapModal').classList.add('hidden');
+};
+
+document.querySelectorAll('.tabs button[data-tab]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+    if (btn.dataset.tab === 'map') fakeMap.map.invalidateSize();
+  };
+});
+
+renderHud();
+renderInventory();
+renderPoints();
+renderLogs();
