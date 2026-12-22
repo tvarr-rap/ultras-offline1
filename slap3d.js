@@ -1,6 +1,6 @@
 const THREE = window.THREE;
 
-function stickerFallbackUrl(code) {
+export function stickerFallbackUrl(code) {
   const colors = { sbg: '#38bdf8', kb: '#ef4444', ks: '#3b82f6' };
   const club = code.slice(0, 3);
   const bg = colors[club] || '#64748b';
@@ -36,6 +36,132 @@ function loadStickerTexture(code) {
     tex.image = img;
     tex.needsUpdate = true;
   });
+  return tex;
+}
+
+export function mountSticker3DPicker(container, catalog, inventory, selectedCode, onPick) {
+  container.innerHTML = '';
+  const cleanups = [];
+
+  for (const code of catalog) {
+    const qty = inventory[code] || 0;
+    const card = document.createElement('div');
+    card.className = 'picker-card' + (qty < 1 ? ' empty' : '');
+    if (code === selectedCode) card.style.borderColor = '#38bdf8';
+
+    const cvs = document.createElement('canvas');
+    cvs.className = 'picker-canvas';
+    const label = document.createElement('div');
+    label.className = 'picker-label';
+    label.textContent = `${code} ×${qty}`;
+
+    card.append(cvs, label);
+    container.appendChild(card);
+
+    const renderer = new THREE.WebGLRenderer({ canvas: cvs, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(160, 160, false);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 20);
+    camera.position.set(0, 0, 3.1);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 1.35));
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.1);
+    keyLight.position.set(2, 3, 4);
+    scene.add(keyLight);
+
+    const group = new THREE.Group();
+    const front = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 1.55),
+      new THREE.MeshBasicMaterial({ map: loadStickerTexture(code), transparent: true })
+    );
+    const back = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 1.55),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 })
+    );
+    back.rotation.y = Math.PI;
+    back.position.z = -0.025;
+
+    const edge = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 1.55, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.7 })
+    );
+    edge.position.z = -0.0125;
+
+    group.add(front, back, edge);
+    group.rotation.set(0.12, -0.25, 0);
+    scene.add(group);
+
+    let dragX = null, targetRotY = -0.25, raf = 0;
+    const onDown = e => { dragX = (e.touches ? e.touches[0] : e).clientX; };
+    const onMove = e => {
+      if (dragX === null) return;
+      const x = (e.touches ? e.touches[0] : e).clientX;
+      targetRotY += (x - dragX) * 0.025;
+      dragX = x;
+    };
+    const onUp = () => { dragX = null; };
+
+    cvs.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+
+    card.onclick = () => {
+      if (qty < 1) return alert('Нет этого стикера в альбоме.');
+      onPick(code);
+    };
+
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (dragX === null) targetRotY += 0.008;
+      group.rotation.y += (targetRotY - group.rotation.y) * 0.14;
+      renderer.render(scene, camera);
+    };
+    tick();
+
+    cleanups.push(() => {
+      cancelAnimationFrame(raf);
+      cvs.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      renderer.dispose();
+    });
+  }
+
+  return () => cleanups.forEach(fn => fn());
+}
+
+function createPaperResidueTexture() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  // Клочки белой подложки и следы клея под рваным краем
+  for (let i = 0; i < 85; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const w = 12 + Math.random() * 44;
+    const h = 6 + Math.random() * 20;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((Math.random() - 0.5) * 0.7);
+    ctx.fillStyle = Math.random() < 0.65 ? 'rgba(241,245,249,0.52)' : 'rgba(217,199,140,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w, (Math.random() - 0.5) * 10);
+    ctx.lineTo(w * 0.85, h);
+    ctx.lineTo((Math.random() - 0.5) * 8, h * 0.9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -81,45 +207,46 @@ function createRippedStickerCanvas(code, onUpdate) {
     const x1 = u1 * size, y1 = (1 - v1) * size;
     const dx = x1 - x0, dy = y1 - y0;
     const dist = Math.hypot(dx, dy);
-    const steps = Math.max(1, Math.ceil(dist / 6));
+    const steps = Math.max(1, Math.ceil(dist / 5));
 
     mctx.save();
     mctx.globalCompositeOperation = 'destination-out';
-    mctx.lineCap = 'round';
-    mctx.lineJoin = 'round';
 
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const cx = x0 + dx * t;
       const cy = y0 + dy * t;
 
-      const baseR = 14 + Math.random() * 14;
+      // Рваный шрам от ключа
+      const baseR = 16 + Math.random() * 14;
       mctx.beginPath();
-      const teeth = 10;
+      const teeth = 14;
       for (let k = 0; k <= teeth; k++) {
         const ang = (k / teeth) * Math.PI * 2;
-        const jag = 0.55 + Math.random() * 0.85;
+        const jag = 0.45 + Math.random() * 0.95;
         const rx = cx + Math.cos(ang) * baseR * jag;
         const ry = cy + Math.sin(ang) * baseR * jag;
         if (k === 0) mctx.moveTo(rx, ry);
         else mctx.lineTo(rx, ry);
       }
       mctx.closePath();
-      mctx.fillStyle = `rgba(0,0,0,${0.72 + Math.random() * 0.28})`;
+      mctx.fillStyle = `rgba(0,0,0,${0.78 + Math.random() * 0.22})`;
       mctx.fill();
 
-      for (let s = 0; s < 4; s++) {
+      // Царапины-полосы вдоль движения
+      mctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      mctx.lineWidth = 2 + Math.random() * 3;
+      mctx.beginPath();
+      mctx.moveTo(cx - dx * 0.25, cy - dy * 0.25);
+      mctx.lineTo(cx + (Math.random() - 0.5) * 26, cy + (Math.random() - 0.5) * 26);
+      mctx.stroke();
+
+      for (let s = 0; s < 5; s++) {
         const ang = Math.random() * Math.PI * 2;
-        const rad = baseR * (0.7 + Math.random() * 1.1);
+        const rad = baseR * (0.65 + Math.random() * 1.15);
         mctx.beginPath();
-        mctx.arc(
-          cx + Math.cos(ang) * rad,
-          cy + Math.sin(ang) * rad,
-          2 + Math.random() * 6,
-          0,
-          Math.PI * 2
-        );
-        mctx.fillStyle = `rgba(0,0,0,${0.35 + Math.random() * 0.45})`;
+        mctx.arc(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 2 + Math.random() * 5, 0, Math.PI * 2);
+        mctx.fillStyle = `rgba(0,0,0,${0.4 + Math.random() * 0.45})`;
         mctx.fill();
       }
     }
@@ -129,10 +256,8 @@ function createRippedStickerCanvas(code, onUpdate) {
 
   function getRippedRatio() {
     const data = mctx.getImageData(0, 0, size, size).data;
-    let transparent = 0;
-    const stepPx = 16;
-    let total = 0;
-    for (let i = 3; i < data.length; i += 4 * stepPx) {
+    let transparent = 0, total = 0;
+    for (let i = 3; i < data.length; i += 64) {
       total++;
       if (data[i] < 40) transparent++;
     }
@@ -149,44 +274,63 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
+  const heatCanvas = document.createElement('canvas');
+  heatCanvas.width = size;
+  heatCanvas.height = size;
+  const hctx = heatCanvas.getContext('2d');
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
 
   let coveredEstimate = 0;
 
-  function sprayAt(u, v, pressure = 1) {
+  function sprayAt(u, v, pressure = 1.2) {
     const x = u * size;
     const y = (1 - v) * size;
 
-    const r = 24 + pressure * 14;
-    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-    grad.addColorStop(0, `${colorHex}d9`);
-    grad.addColorStop(0.55, `${colorHex}66`);
+    // Плотный центр + мягкий аэрозольный ореол
+    const r = 28 + pressure * 16;
+    const grad = ctx.createRadialGradient(x, y, 3, x, y, r);
+    grad.addColorStop(0, `${colorHex}f0`);
+    grad.addColorStop(0.45, `${colorHex}99`);
     grad.addColorStop(1, `${colorHex}00`);
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = `${colorHex}99`;
-    for (let i = 0; i < 18; i++) {
+    // Зерно краски
+    ctx.fillStyle = `${colorHex}cc`;
+    for (let i = 0; i < 28; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = Math.random() * r * 1.25;
-      ctx.fillRect(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 2, 2);
+      const dist = Math.random() * r * 1.35;
+      ctx.fillRect(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 2.5, 2.5);
     }
 
-    if (Math.random() < 0.22 * pressure) {
-      const dripLen = 14 + Math.random() * 44;
-      ctx.strokeStyle = `${colorHex}b8`;
-      ctx.lineWidth = 2 + Math.random() * 2.5;
+    // Накопление «мокрого слоя» для реалистичных потёков
+    hctx.fillStyle = 'rgba(255,255,255,0.25)';
+    hctx.beginPath();
+    hctx.arc(x, y, 16, 0, Math.PI * 2);
+    hctx.fill();
+
+    const wet = hctx.getImageData(Math.max(0, x - 4), Math.max(0, y - 4), 8, 8).data[0] || 0;
+    if (wet > 130 && Math.random() < 0.45) {
+      const dripLen = 22 + Math.random() * 68;
+      ctx.strokeStyle = `${colorHex}e6`;
+      ctx.lineWidth = 2.5 + Math.random() * 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(x + (Math.random() - 0.5) * 14, y);
-      ctx.lineTo(x + (Math.random() - 0.5) * 18, y + dripLen);
+      ctx.moveTo(x + (Math.random() - 0.5) * 10, y);
+      ctx.quadraticCurveTo(
+        x + (Math.random() - 0.5) * 18,
+        y + dripLen * 0.5,
+        x + (Math.random() - 0.5) * 14,
+        y + dripLen
+      );
       ctx.stroke();
     }
 
-    coveredEstimate = Math.min(100, coveredEstimate + 1.4 * pressure);
+    coveredEstimate = Math.min(100, coveredEstimate + 1.65 * pressure);
     texture.needsUpdate = true;
     onUpdate?.(Math.round(coveredEstimate));
   }
@@ -196,85 +340,57 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
 
 function makeBrickTextures() {
   const diff = document.createElement('canvas');
-  diff.width = 512;
-  diff.height = 512;
+  diff.width = 512; diff.height = 512;
   const dctx = diff.getContext('2d');
-
   const bump = document.createElement('canvas');
-  bump.width = 512;
-  bump.height = 512;
+  bump.width = 512; bump.height = 512;
   const bctx = bump.getContext('2d');
 
-  dctx.fillStyle = '#3c2b27';
-  dctx.fillRect(0, 0, 512, 512);
-  bctx.fillStyle = '#222';
-  bctx.fillRect(0, 0, 512, 512);
+  dctx.fillStyle = '#3c2b27'; dctx.fillRect(0, 0, 512, 512);
+  bctx.fillStyle = '#222'; bctx.fillRect(0, 0, 512, 512);
 
   const rows = 16, cols = 8;
   const bh = 512 / rows, bw = 512 / cols;
-
   for (let r = 0; r < rows; r++) {
     const offset = (r % 2) * (bw * 0.5);
     for (let c = -1; c <= cols; c++) {
       const tone = 110 + Math.floor(Math.random() * 42);
       dctx.fillStyle = `rgb(${tone}, ${Math.floor(tone * 0.52)}, ${Math.floor(tone * 0.44)})`;
       dctx.fillRect(c * bw + offset + 2, r * bh + 2, bw - 4, bh - 4);
-
       const bTone = 175 + Math.floor(Math.random() * 65);
       bctx.fillStyle = `rgb(${bTone},${bTone},${bTone})`;
       bctx.fillRect(c * bw + offset + 2, r * bh + 2, bw - 4, bh - 4);
     }
   }
-
-  return {
-    map: new THREE.CanvasTexture(diff),
-    bumpMap: new THREE.CanvasTexture(bump),
-  };
+  return { map: new THREE.CanvasTexture(diff), bumpMap: new THREE.CanvasTexture(bump) };
 }
 
 function makeAsphaltTexture() {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = 512; c.height = 512;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#1d222b';
-  ctx.fillRect(0, 0, 512, 512);
-
+  ctx.fillStyle = '#1d222b'; ctx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 4500; i++) {
     const v = 24 + Math.floor(Math.random() * 28);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
     ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
   }
-
   ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
-  for (let y = 20; y < 512; y += 96) {
-    ctx.fillRect(250, y, 12, 52);
-  }
+  for (let y = 20; y < 512; y += 96) ctx.fillRect(250, y, 12, 52);
   return new THREE.CanvasTexture(c);
 }
 
 function makeSkyTexture() {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
+  c.width = 512; c.height = 256;
   const ctx = c.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.55, '#334155');
-  grad.addColorStop(1, '#94a3b8');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
-
+  grad.addColorStop(0, '#0f172a'); grad.addColorStop(0.55, '#334155'); grad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 256);
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   for (let i = 0; i < 14; i++) {
     ctx.beginPath();
-    ctx.ellipse(
-      Math.random() * 512,
-      40 + Math.random() * 120,
-      36 + Math.random() * 50,
-      10 + Math.random() * 16,
-      0, 0, Math.PI * 2
-    );
+    ctx.ellipse(Math.random() * 512, 40 + Math.random() * 120, 36 + Math.random() * 50, 10 + Math.random() * 16, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   return new THREE.CanvasTexture(c);
@@ -282,26 +398,17 @@ function makeSkyTexture() {
 
 function createHouseKeyMesh() {
   const group = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({
-    color: 0xdbeafe,
-    metalness: 0.85,
-    roughness: 0.25,
-  });
-
+  const metal = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.85, roughness: 0.25 });
   const bow = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 10, 20), metal);
   bow.position.set(0, -0.35, 0);
-  group.add(bow);
-
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.65, 10), metal);
   shaft.position.set(0, 0.08, 0);
-  group.add(shaft);
-
+  group.add(bow, shaft);
   for (let i = 0; i < 3; i++) {
     const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.04), metal);
     tooth.position.set(0.08, 0.22 + i * 0.11, 0);
     group.add(tooth);
   }
-
   group.rotation.z = -Math.PI / 5;
   group.visible = false;
   return group;
@@ -333,6 +440,7 @@ export function startSlap3D({
   surface,
   targetSticker,
   newSticker,
+  initialMode = 'slap',
   clubColor = '#38bdf8',
   canSpray = true,
   onComplete,
@@ -356,62 +464,43 @@ export function startSlap3D({
   scene.add(sun);
 
   const brick = makeBrickTextures();
-  brick.map.wrapS = brick.map.wrapT = THREE.RepeatWrapping;
-  brick.map.repeat.set(3, 1.5);
-  brick.bumpMap.wrapS = brick.bumpMap.wrapT = THREE.RepeatWrapping;
-  brick.bumpMap.repeat.set(3, 1.5);
+  brick.map.wrapS = brick.map.wrapT = THREE.RepeatWrapping; brick.map.repeat.set(3, 1.5);
+  brick.bumpMap.wrapS = brick.bumpMap.wrapT = THREE.RepeatWrapping; brick.bumpMap.repeat.set(3, 1.5);
 
   const asphaltTex = makeAsphaltTexture();
-  asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
-  asphaltTex.repeat.set(4, 6);
+  asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping; asphaltTex.repeat.set(4, 6);
 
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(35, 24, 16),
-    new THREE.MeshBasicMaterial({ map: makeSkyTexture(), side: THREE.BackSide })
-  );
-  scene.add(sky);
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(35, 24, 16), new THREE.MeshBasicMaterial({ map: makeSkyTexture(), side: THREE.BackSide })));
 
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(24, 28),
-    new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.92 })
-  );
-  road.rotation.x = -Math.PI / 2;
-  road.position.set(0, -1.75, 4);
-  scene.add(road);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(24, 28), new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.92 }));
+  road.rotation.x = -Math.PI / 2; road.position.set(0, -1.75, 4); scene.add(road);
 
-  const curb = new THREE.Mesh(
-    new THREE.BoxGeometry(16, 0.25, 0.7),
-    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 })
-  );
-  curb.position.set(0, -1.62, -0.95);
-  scene.add(curb);
+  const curb = new THREE.Mesh(new THREE.BoxGeometry(16, 0.25, 0.7), new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 }));
+  curb.position.set(0, -1.62, -0.95); scene.add(curb);
 
   const wallMat = surface === 'bus_stop'
     ? new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.25 })
-    : new THREE.MeshStandardMaterial({
-        map: brick.map,
-        bumpMap: brick.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.9,
-      });
+    : new THREE.MeshStandardMaterial({ map: brick.map, bumpMap: brick.bumpMap, bumpScale: 0.04, roughness: 0.9 });
 
   const wallZ = -1.2;
   const wall = new THREE.Mesh(new THREE.BoxGeometry(11, 4.4, 0.35), wallMat);
-  wall.position.set(0, 0.4, wallZ);
-  scene.add(wall);
+  wall.position.set(0, 0.4, wallZ); scene.add(wall);
 
   const sideMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.9 });
-  const leftBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat);
-  leftBlock.position.set(-7.5, 1.2, 2.2);
-  const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat);
-  rightBlock.position.set(7.5, 1.2, 2.2);
+  const leftBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat); leftBlock.position.set(-7.5, 1.2, 2.2);
+  const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat); rightBlock.position.set(7.5, 1.2, 2.2);
   scene.add(leftBlock, rightBlock);
 
-  const stickerSize = 1.45;
-  const stickerCenterY = 0.25;
-  const stickerZ = wallZ + 0.19;
-  let rippedPct = 0;
-  let sprayPct = 0;
+  const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
+  let rippedPct = 0, sprayPct = 0;
+
+  // Подложка / остатки бумаги под сдираемым стикером
+  const residuePlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(stickerSize, stickerSize),
+    new THREE.MeshBasicMaterial({ map: createPaperResidueTexture(), transparent: true, polygonOffset: true, polygonOffsetFactor: -0.5 })
+  );
+  residuePlane.position.set(0, stickerCenterY, stickerZ + 0.003);
+  scene.add(residuePlane);
 
   const ripped = createRippedStickerCanvas(targetSticker, () => {
     rippedPct = Math.round(ripped.getRippedRatio() * 100);
@@ -420,14 +509,9 @@ export function startSlap3D({
 
   const oldPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(stickerSize, stickerSize),
-    new THREE.MeshBasicMaterial({
-      map: ripped.texture,
-      transparent: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    })
+    new THREE.MeshBasicMaterial({ map: ripped.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -1 })
   );
-  oldPlane.position.set(0, stickerCenterY, stickerZ);
+  oldPlane.position.set(0, stickerCenterY, stickerZ + 0.006);
   scene.add(oldPlane);
 
   const spray = createSprayOverlayCanvas(clubColor, pct => {
@@ -437,62 +521,30 @@ export function startSlap3D({
 
   const sprayPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(stickerSize, stickerSize),
-    new THREE.MeshBasicMaterial({
-      map: spray.texture,
-      transparent: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    })
+    new THREE.MeshBasicMaterial({ map: spray.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 })
   );
-  sprayPlane.position.set(0, stickerCenterY, stickerZ + 0.008);
+  sprayPlane.position.set(0, stickerCenterY, stickerZ + 0.012);
   scene.add(sprayPlane);
 
-  const keyMesh = createHouseKeyMesh();
-  keyMesh.position.set(0, stickerCenterY, stickerZ + 0.28);
-  scene.add(keyMesh);
-
-  const canMesh = createSprayCanMesh(clubColor);
-  canMesh.position.set(0, stickerCenterY, stickerZ + 0.36);
-  scene.add(canMesh);
+  const keyMesh = createHouseKeyMesh(); keyMesh.position.set(0, stickerCenterY, stickerZ + 0.28); scene.add(keyMesh);
+  const canMesh = createSprayCanMesh(clubColor); canMesh.position.set(0, stickerCenterY, stickerZ + 0.36); scene.add(canMesh);
 
   const stickerGroup = new THREE.Group();
-  const frontMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.32, 1.32),
-    new THREE.MeshBasicMaterial({ map: loadStickerTexture(newSticker), transparent: true })
-  );
-  const backMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.32, 1.32),
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 })
-  );
+  const frontMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 1.32), new THREE.MeshBasicMaterial({ map: loadStickerTexture(newSticker), transparent: true }));
+  const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 1.32), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 }));
   backMesh.rotation.y = Math.PI;
-
-  const linerMat = new THREE.MeshBasicMaterial({
-    color: 0xfef08a,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-  });
+  const linerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
   const linerMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.34, 1.34), linerMat);
-  linerMesh.rotation.y = Math.PI;
-  linerMesh.position.z = -0.015;
-
+  linerMesh.rotation.y = Math.PI; linerMesh.position.z = -0.015;
   stickerGroup.add(frontMesh, backMesh, linerMesh);
   stickerGroup.position.set(0, 0.05, 1.9);
   scene.add(stickerGroup);
 
-  let step = 'flip_to_back';
-  let rotY = 0;
-  let peelProgress = 0;
-  let aimX = 0, aimY = stickerCenterY;
-  let scouted = false;
-  let scoutTimer = 0;
-  let lastUv = null;
-  let lastX = null, lastY = null, rafId = 0;
-  let slapAnim = null;
+  let step = initialMode === 'rip' ? 'rip' : (initialMode === 'spray' && canSpray ? 'spray' : 'flip_to_back');
+  let rotY = 0, peelProgress = 0, aimX = 0, aimY = stickerCenterY;
+  let scouted = false, scoutTimer = 0, lastUv = null, lastX = null, lastY = null, rafId = 0, slapAnim = null;
 
-  const raycaster = new THREE.Raycaster();
-  const pointerNdc = new THREE.Vector2();
-
+  const raycaster = new THREE.Raycaster(), pointerNdc = new THREE.Vector2();
   const phaseEl = document.getElementById('slapPhase');
   const heatEl = document.getElementById('slapHeatBar');
   const keyRipBtn = document.getElementById('keyRipBtn');
@@ -502,9 +554,7 @@ export function startSlap3D({
   const confirmBtn = document.getElementById('slapConfirmBtn');
 
   function syncUi() {
-    const isRip = step === 'rip';
-    const isSpray = step === 'spray';
-
+    const isRip = step === 'rip', isSpray = step === 'spray';
     keyRipBtn.classList.toggle('key-active', isRip);
     keyRipBtn.textContent = isRip ? `Снять остатки (${rippedPct}%)` : 'Содрать ключом';
     keyRipBtn.disabled = step === 'scouting' || step === 'slapping';
@@ -523,35 +573,22 @@ export function startSlap3D({
     confirmBtn.disabled = isRip || isSpray || step !== 'aim';
 
     if (isRip) {
-      phaseEl.textContent = `Ключ в руке — веди по стикеру рваными свайпами (${rippedPct}%)`;
-      heatEl.textContent = rippedPct >= 65 ? 'Готово к срыву' : 'Нужно содрать от 65%';
+      phaseEl.textContent = `Ключ в руке — рви по траектории (${rippedPct}%)`;
+      heatEl.textContent = rippedPct >= 65 ? 'Готово к срыву' : 'Нужно от 65%';
       return;
     }
-
     if (isSpray) {
-      phaseEl.textContent = `Баллон в руке — закрашивай стикер свайпами (${sprayPct}%)`;
-      heatEl.textContent = sprayPct >= 35 ? 'Тег читается' : 'Нужно покрыть от 35%';
+      phaseEl.textContent = `Баллон в руке — заливай с потёками (${sprayPct}%)`;
+      heatEl.textContent = sprayPct >= 35 ? 'Тег готов' : 'Нужно от 35%';
       return;
     }
-
-    if (step === 'flip_to_back') {
-      phaseEl.textContent = `1. Покрути стикер на белую сторону (${Math.round((rotY / Math.PI) * 100)}%)`;
-    } else if (step === 'peel_ready') {
-      phaseEl.textContent = '2. Нажми «Снять защитный слой»';
-    } else if (step === 'peeling') {
-      phaseEl.textContent = `2. Свайпни вверх, чтобы снять слой (${Math.round(peelProgress * 100)}%)`;
-    } else if (step === 'flip_to_front') {
-      phaseEl.textContent = `3. Переверни обратно на лицо (${Math.round((1 - rotY / Math.PI) * 100)}%)`;
-    } else if (step === 'aim') {
-      phaseEl.textContent = scouted
-        ? '4. Улицы чистые — наведи и жми «Закрепить»'
-        : '4. Наведи. Лучше нажать «Осмотреться» (без него 50/50 накрытие)';
-    } else if (step === 'scouting') {
-      phaseEl.textContent = 'Осматриваемся по сторонам...';
-    } else if (step === 'slapping') {
-      phaseEl.textContent = 'Клеим стикер...';
-    }
-
+    if (step === 'flip_to_back') phaseEl.textContent = `1. Покрути стикер на белую сторону (${Math.round((rotY / Math.PI) * 100)}%)`;
+    else if (step === 'peel_ready') phaseEl.textContent = '2. Нажми «Снять защитный слой»';
+    else if (step === 'peeling') phaseEl.textContent = `2. Свайпни вверх (${Math.round(peelProgress * 100)}%)`;
+    else if (step === 'flip_to_front') phaseEl.textContent = `3. Переверни обратно на лицо (${Math.round((1 - rotY / Math.PI) * 100)}%)`;
+    else if (step === 'aim') phaseEl.textContent = scouted ? '4. Чисто — наведи и жми «Закрепить»' : '4. Наведи. Лучше нажать «Осмотреться» (без него 50/50)';
+    else if (step === 'scouting') phaseEl.textContent = 'Осматриваемся по сторонам...';
+    else if (step === 'slapping') phaseEl.textContent = 'Клеим стикер...';
     heatEl.textContent = scouted ? 'Проверка: чисто' : 'Проверка: не смотрел';
   }
 
@@ -560,7 +597,7 @@ export function startSlap3D({
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects([sprayPlane, oldPlane], false);
+    const hits = raycaster.intersectObjects([sprayPlane, oldPlane, residuePlane], false);
     if (!hits.length) return null;
     const hit = hits[0];
     toolMesh.position.copy(hit.point).add(new THREE.Vector3(0.08, -0.06, 0.28));
@@ -569,13 +606,11 @@ export function startSlap3D({
 
   function onDown(e) {
     const p = e.touches ? e.touches[0] : e;
-    lastX = p.clientX;
-    lastY = p.clientY;
-    if (step === 'rip') {
-      lastUv = hitStickerUv(p.clientX, p.clientY, keyMesh);
-    } else if (step === 'spray') {
+    lastX = p.clientX; lastY = p.clientY;
+    if (step === 'rip') lastUv = hitStickerUv(p.clientX, p.clientY, keyMesh);
+    else if (step === 'spray') {
       const uv = hitStickerUv(p.clientX, p.clientY, canMesh);
-      if (uv) spray.sprayAt(uv.x, uv.y, 1.15);
+      if (uv) spray.sprayAt(uv.x, uv.y, 1.25);
     }
   }
 
@@ -585,53 +620,35 @@ export function startSlap3D({
 
     if (step === 'rip') {
       const uv = hitStickerUv(p.clientX, p.clientY, keyMesh);
-      if (uv && lastUv) {
-        ripped.scratchSegment(lastUv.x, lastUv.y, uv.x, uv.y);
-      }
-      lastUv = uv;
-      lastX = p.clientX;
-      lastY = p.clientY;
+      if (uv && lastUv) ripped.scratchSegment(lastUv.x, lastUv.y, uv.x, uv.y);
+      lastUv = uv; lastX = p.clientX; lastY = p.clientY;
       return;
     }
-
     if (step === 'spray') {
       const uv = hitStickerUv(p.clientX, p.clientY, canMesh);
-      if (uv) spray.sprayAt(uv.x, uv.y, 1.15);
-      lastX = p.clientX;
-      lastY = p.clientY;
+      if (uv) spray.sprayAt(uv.x, uv.y, 1.25);
+      lastX = p.clientX; lastY = p.clientY;
       return;
     }
 
     const dx = (p.clientX - lastX) / canvas.clientWidth;
     const dy = (p.clientY - lastY) / canvas.clientHeight;
-    lastX = p.clientX;
-    lastY = p.clientY;
+    lastX = p.clientX; lastY = p.clientY;
 
     if (step === 'flip_to_back') {
       rotY = Math.min(Math.PI, Math.max(0, rotY + dx * 5.5));
       stickerGroup.rotation.y = rotY;
-      if (rotY >= Math.PI * 0.96) {
-        rotY = Math.PI;
-        stickerGroup.rotation.y = rotY;
-        step = 'peel_ready';
-      }
+      if (rotY >= Math.PI * 0.96) { rotY = Math.PI; stickerGroup.rotation.y = rotY; step = 'peel_ready'; }
     } else if (step === 'peeling') {
       peelProgress = Math.min(1, Math.max(0, peelProgress - dy * 2.6));
       linerMesh.position.y = peelProgress * 1.9;
       linerMesh.position.z = -0.015 - peelProgress * 0.4;
       linerMat.opacity = 1 - peelProgress;
-      if (peelProgress >= 1) {
-        stickerGroup.remove(linerMesh);
-        step = 'flip_to_front';
-      }
+      if (peelProgress >= 1) { stickerGroup.remove(linerMesh); step = 'flip_to_front'; }
     } else if (step === 'flip_to_front') {
       rotY = Math.max(0, Math.min(Math.PI, rotY + dx * 5.5));
       stickerGroup.rotation.y = rotY;
-      if (rotY <= Math.PI * 0.04) {
-        rotY = 0;
-        stickerGroup.rotation.y = 0;
-        step = 'aim';
-      }
+      if (rotY <= Math.PI * 0.04) { rotY = 0; stickerGroup.rotation.y = 0; step = 'aim'; }
     } else if (step === 'aim') {
       aimX = Math.max(-1.7, Math.min(1.7, aimX + dx * 4.4));
       aimY = Math.max(-0.8, Math.min(1.45, aimY - dy * 3.4));
@@ -640,73 +657,32 @@ export function startSlap3D({
     syncUi();
   }
 
-  function onUp() {
-    lastX = null;
-    lastY = null;
-    lastUv = null;
-  }
+  function onUp() { lastX = null; lastY = null; lastUv = null; }
 
   function onKeyRipClick() {
     if (step === 'scouting' || step === 'slapping') return;
-    if (step !== 'rip') {
-      step = 'rip';
-      syncUi();
-      return;
-    }
-    if (rippedPct < 65) {
-      alert(`Содрано только ${rippedPct}%. Проведи ключом ещё по остаткам стикера.`);
-      return;
-    }
-    cleanup();
-    onRipped?.({ rippedPct });
+    if (step !== 'rip') { step = 'rip'; syncUi(); return; }
+    if (rippedPct < 65) return alert(`Содрано только ${rippedPct}%. Проведи ключом ещё по остаткам.`);
+    cleanup(); onRipped?.({ rippedPct });
   }
 
   function onSprayClick() {
     if (step === 'scouting' || step === 'slapping') return;
     if (step !== 'spray') {
-      if (!canSpray) {
-        alert('Кончился баллон краски.');
-        return;
-      }
-      step = 'spray';
-      syncUi();
-      return;
+      if (!canSpray) return alert('Кончился баллон краски.');
+      step = 'spray'; syncUi(); return;
     }
-    if (sprayPct < 35) {
-      alert(`Покрыто только ${sprayPct}%. Залей стикер краской хотя бы на 35%.`);
-      return;
-    }
-    if (!scouted && Math.random() < 0.5) {
-      cleanup();
-      onBusted?.();
-      return;
-    }
-    cleanup();
-    onTagged?.({ sprayPct });
+    if (sprayPct < 35) return alert(`Покрыто только ${sprayPct}%. Залей стикер хотя бы на 35%.`);
+    if (!scouted && Math.random() < 0.5) { cleanup(); onBusted?.(); return; }
+    cleanup(); onTagged?.({ sprayPct });
   }
 
-  function onPeelClick() {
-    if (step !== 'peel_ready') return;
-    step = 'peeling';
-    syncUi();
-  }
-
-  function onScoutClick() {
-    if (step !== 'aim' || scouted) return;
-    step = 'scouting';
-    scoutTimer = 0;
-    syncUi();
-  }
+  function onPeelClick() { if (step === 'peel_ready') { step = 'peeling'; syncUi(); } }
+  function onScoutClick() { if (step === 'aim' && !scouted) { step = 'scouting'; scoutTimer = 0; syncUi(); } }
 
   function onConfirm() {
     if (step !== 'aim') return;
-
-    if (!scouted && Math.random() < 0.5) {
-      cleanup();
-      onBusted?.();
-      return;
-    }
-
+    if (!scouted && Math.random() < 0.5) { cleanup(); onBusted?.(); return; }
     step = 'slapping';
     const startPos = stickerGroup.position.clone();
     const targetPos = new THREE.Vector3(aimX, aimY, wallZ + 0.205);
@@ -726,22 +702,14 @@ export function startSlap3D({
 
   function loop() {
     rafId = requestAnimationFrame(loop);
-
     if (step === 'scouting') {
       scoutTimer += 0.025;
       camera.rotation.y = Math.sin(scoutTimer * Math.PI * 2) * 0.55;
-      if (scoutTimer >= 1) {
-        camera.rotation.y = 0;
-        scouted = true;
-        step = 'aim';
-        syncUi();
-      }
+      if (scoutTimer >= 1) { camera.rotation.y = 0; scouted = true; step = 'aim'; syncUi(); }
     }
-
     if (slapAnim) {
       slapAnim.t = Math.min(1, slapAnim.t + 0.09);
-      const e = easeOutCubic(slapAnim.t);
-      stickerGroup.position.lerpVectors(slapAnim.startPos, slapAnim.targetPos, e);
+      stickerGroup.position.lerpVectors(slapAnim.startPos, slapAnim.targetPos, easeOutCubic(slapAnim.t));
       if (slapAnim.t >= 1) {
         const finalCoverage = slapAnim.coverage;
         cleanup();
@@ -749,7 +717,6 @@ export function startSlap3D({
         return;
       }
     }
-
     renderer.render(scene, camera);
   }
 
@@ -766,15 +733,10 @@ export function startSlap3D({
     peelBtn.removeEventListener('click', onPeelClick);
     scoutBtn.removeEventListener('click', onScoutClick);
     confirmBtn.removeEventListener('click', onConfirm);
-    keyMesh.visible = false;
-    canMesh.visible = false;
-    keyRipBtn.classList.remove('key-active');
-    keyRipBtn.textContent = 'Содрать ключом';
-    sprayBtn.classList.remove('spray-active');
-    sprayBtn.textContent = 'Затегать баллоном';
-    peelBtn.classList.add('hidden');
-    scoutBtn.disabled = true;
-    scoutBtn.textContent = 'Осмотреться';
+    keyMesh.visible = false; canMesh.visible = false;
+    keyRipBtn.classList.remove('key-active'); keyRipBtn.textContent = 'Содрать ключом';
+    sprayBtn.classList.remove('spray-active'); sprayBtn.textContent = 'Затегать баллоном';
+    peelBtn.classList.add('hidden'); scoutBtn.disabled = true; scoutBtn.textContent = 'Осмотреться';
     confirmBtn.disabled = true;
     renderer.dispose();
   }
