@@ -47,13 +47,25 @@
 
   <div id="slapModal" class="modal hidden">
     <div class="slap-hud">
-      <div id="slapPhase">Фаза 1</div>
-      <div id="slapHeatBar">Палево: 0%</div>
+      <div id="slapPhase">1. Покрути стикер на белую сторону</div>
+      <div id="slapHeatBar">Проверка: не смотрел</div>
       <button id="slapCancelBtn">Отмена</button>
     </div>
     <canvas id="slapCanvas"></canvas>
     <div class="slap-actions">
+      <button id="peelBtn" class="secondary hidden">Снять защитный слой</button>
+      <button id="scoutBtn" class="secondary" disabled>Осмотреться</button>
       <button id="slapConfirmBtn" disabled>Закрепить</button>
+    </div>
+  </div>
+
+  <div id="bustModal" class="modal bust-modal hidden">
+    <div class="bust-card">
+      <h2>Накрыли на споте</h2>
+      <p id="bustText">
+        Полез клеить вслепую — из-за угла выскочил моб оппонентов, завязался жёсткий замес, альбом и очки обнулились.
+      </p>
+      <button id="bustRestartBtn">Начать заново</button>
     </div>
   </div>
 
