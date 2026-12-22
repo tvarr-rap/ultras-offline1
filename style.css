@@ -1,0 +1,26 @@
+* { box-sizing: border-box; touch-action: none; user-select: none; }
+html, body { margin: 0; height: 100%; background: #0c0d10; color: #f2f4f8; font-family: system-ui, sans-serif; }
+.hud { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: #14161b; border-bottom: 1px solid #252932; font-size: 13px; }
+.tabs { display: flex; gap: 6px; padding: 8px; background: #111318; }
+.tabs button { flex: 1; padding: 8px; background: #1d2028; color: #fff; border: 1px solid #2e3340; border-radius: 8px; font-size: 12px; }
+.tabs button.active { background: #e5e7eb; color: #0c0d10; font-weight: 700; }
+.panel { display: none; height: calc(100% - 92px); position: relative; }
+.panel.active { display: block; }
+#map { width: 100%; height: 100%; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 12px; overflow: auto; height: 100%; }
+.card { background: #171a21; border: 2px solid #2a2f3a; border-radius: 10px; padding: 8px; text-align: center; }
+.card img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+.card.selected { border-color: #38bdf8; }
+.trade-form { display: flex; gap: 6px; padding: 10px; background: #14161b; align-items: center; }
+.trade-form select, .trade-form button { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #2e3340; background: #1d2028; color: #fff; }
+.hint { padding: 8px 12px; font-size: 12px; color: #94a3b8; }
+#tradeLog { padding: 10px; display: flex; flex-direction: column; gap: 6px; max-height: calc(100% - 150px); overflow: auto; }
+.log-row { background: #171a21; border: 1px solid #2a2f3a; border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+.danger { margin: 10px; width: calc(100% - 20px); padding: 10px; border-radius: 8px; border: 1px solid #7f1d1d; background: #2a1215; color: #fca5a5; }
+.modal { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; }
+.modal.hidden { display: none; }
+.slap-hud { display: flex; justify-content: space-between; align-items: center; padding: 12px; background: rgba(0,0,0,0.8); font-size: 13px; }
+#slapCanvas { flex: 1; width: 100%; height: 100%; display: block; }
+.slap-actions { padding: 12px; background: rgba(0,0,0,0.9); display: flex; justify-content: center; }
+#slapConfirmBtn { width: 100%; max-width: 360px; padding: 14px; border-radius: 12px; border: 0; font-weight: 700; font-size: 15px; background: #22c55e; color: #052e16; }
+#slapConfirmBtn:disabled { opacity: 0.35; }
