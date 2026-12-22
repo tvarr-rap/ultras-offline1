@@ -16,10 +16,11 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 10px 12px;
   background: #14161b;
   border-bottom: 1px solid #252932;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .tabs {
@@ -169,21 +170,22 @@ html, body {
 }
 
 .slap-actions {
-  padding: 12px;
+  padding: 10px 12px;
   background: rgba(10, 12, 18, 0.94);
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
 }
 
 .slap-actions button {
-  flex: 1;
-  max-width: 220px;
-  padding: 13px 10px;
+  flex: 1 1 42%;
+  max-width: 240px;
+  padding: 12px 10px;
   border-radius: 12px;
   border: 0;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .slap-actions .secondary {
@@ -193,6 +195,16 @@ html, body {
 
 .slap-actions .secondary.hidden {
   display: none;
+}
+
+.slap-actions .key-active {
+  background: #ef4444;
+  color: #fff;
+}
+
+.slap-actions .spray-active {
+  background: #38bdf8;
+  color: #06131d;
 }
 
 #slapConfirmBtn {
