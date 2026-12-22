@@ -27,6 +27,21 @@
 
   <main id="tab-map" class="panel active">
     <div id="map"></div>
+    <div id="spotSheet" class="spot-sheet hidden">
+      <div class="spot-head">
+        <div>
+          <div id="spotTitle" class="spot-title">Спот</div>
+          <div id="spotMeta" class="spot-meta">Поверхность · Клуб</div>
+        </div>
+        <button id="spotCloseBtn" class="ghost">✕</button>
+      </div>
+      <div class="spot-actions">
+        <button id="spotOverBtn" class="primary">Перебить</button>
+        <button id="spotRipBtn" class="secondary">Содрать ключом</button>
+        <button id="spotSprayBtn" class="secondary">Затегать</button>
+        <button id="spotInspectBtn" class="ghost">Посмотреть спот</button>
+      </div>
+    </div>
   </main>
 
   <main id="tab-inv" class="panel">
@@ -44,6 +59,22 @@
     <div id="tradeLog"></div>
     <button id="resetSaveBtn" class="danger">Сбросить сейв</button>
   </main>
+
+  <div id="pickerModal" class="modal sheet-modal hidden">
+    <div class="slap-hud">
+      <div id="pickerTitle">Выбери стикер (3D)</div>
+      <button id="pickerCloseBtn">Закрыть</button>
+    </div>
+    <div id="pickerGrid" class="picker-grid"></div>
+  </div>
+
+  <div id="inspectModal" class="modal sheet-modal hidden">
+    <div class="slap-hud">
+      <div id="inspectTitle">История спота</div>
+      <button id="inspectCloseBtn">Закрыть</button>
+    </div>
+    <div id="inspectBody" class="inspect-body"></div>
+  </div>
 
   <div id="slapModal" class="modal hidden">
     <div class="slap-hud">
