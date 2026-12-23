@@ -336,6 +336,51 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
   return { texture, sprayAt, getPct: () => Math.round(coveredEstimate) };
 }
 
+function createCurledLinerMesh() {
+  const segW = 14, segH = 14;
+  const geo = new THREE.PlaneGeometry(1.36, 1.36, segW, segH);
+  const pos = geo.attributes.position;
+  const basePos = new Float32Array(pos.array);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    roughness: 0.65,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.y = Math.PI;
+  mesh.position.z = -0.016;
+
+  function applyCurl(progress) {
+    const p = Math.max(0, Math.min(1, progress));
+    for (let i = 0; i < pos.count; i++) {
+      const bx = basePos[i * 3];
+      const by = basePos[i * 3 + 1];
+
+      // Нормируем снизу вверх (0..1) для загиба при свайпе вверх
+      const v = (by + 0.68) / 1.36;
+      const lift = Math.max(0, p * 1.45 - (1 - v) * 0.55);
+      const bend = Math.sin(Math.min(1, lift) * Math.PI) * 0.34;
+      const peelAngle = Math.max(0, (p - (1 - v) * 0.65) * 1.65);
+
+      pos.setXYZ(
+        i,
+        bx + Math.sin(v * Math.PI) * p * 0.08,
+        by + lift * 1.45,
+        -bend - Math.pow(peelAngle, 1.35) * 0.48
+      );
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    mat.opacity = Math.max(0, 1 - Math.pow(p, 1.6));
+    mat.transparent = mat.opacity < 0.99;
+  }
+
+  return { mesh, applyCurl };
+}
+
 function makeBrickTextures() {
   const diff = document.createElement('canvas');
   diff.width = 512; diff.height = 512;
@@ -494,18 +539,42 @@ export function viewSpot3D({ canvas, point, clubColors }) {
   const { renderer, scene, camera, wallZ, onResize } = buildStreetScene(canvas, point.surface);
 
   const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
-  const lastLayer = point.layers[point.layers.length - 1] || null;
-  const baseCode = lastLayer?.sticker || point.active_sticker;
+  const layers = point.layers || [];
+  const lastLayer = layers[layers.length - 1] || null;
 
+  // Рисуем предыдущие слои снизу вверх, чтобы на фоне оставался старый стикер / рамка
+  const bgLayers = layers.slice(-3);
+  bgLayers.forEach((layer, idx) => {
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(stickerSize, stickerSize),
+      new THREE.MeshBasicMaterial({
+        map: loadStickerTexture(layer.sticker),
+        transparent: true,
+        opacity: 0.72,
+        polygonOffset: true,
+        polygonOffsetFactor: -(0.3 + idx * 0.2),
+      })
+    );
+    plane.position.set(
+      (layer.offsetX ?? 0) * 0.45 - 0.18 + idx * 0.14,
+      (layer.offsetY ?? stickerCenterY) * 0.65 + (idx - 1) * 0.08,
+      stickerZ + 0.002 + idx * 0.002
+    );
+    plane.rotation.z = (layer.tiltZ ?? 0) * 0.7 + (idx - 1) * 0.08;
+    scene.add(plane);
+  });
+
+  const baseCode = lastLayer?.sticker || point.active_sticker;
   const offsetX = lastLayer?.offsetX ?? point.offsetX ?? 0;
   const offsetY = lastLayer?.offsetY ?? point.offsetY ?? stickerCenterY;
   const tiltZ = lastLayer?.tiltZ ?? point.tiltZ ?? 0;
 
   const residuePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(stickerSize, stickerSize),
-    new THREE.MeshBasicMaterial({ map: createPaperResidueTexture(), transparent: true, polygonOffset: true, polygonOffsetFactor: -0.5 })
+    new THREE.MeshBasicMaterial({ map: createPaperResidueTexture(), transparent: true, polygonOffset: true, polygonOffsetFactor: -1.1 })
   );
-  residuePlane.position.set(0, stickerCenterY, stickerZ + 0.003);
+  residuePlane.position.set(offsetX, offsetY, stickerZ + 0.008);
+  residuePlane.rotation.z = tiltZ;
   scene.add(residuePlane);
 
   const ripped = createRippedStickerCanvas(baseCode);
@@ -523,10 +592,10 @@ export function viewSpot3D({ canvas, point, clubColors }) {
       map: lastLayer?.action === 'ripped' ? ripped.texture : loadStickerTexture(point.active_sticker),
       transparent: true,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
+      polygonOffsetFactor: -1.5,
     })
   );
-  basePlane.position.set(offsetX, offsetY, stickerZ + 0.006);
+  basePlane.position.set(offsetX, offsetY, stickerZ + 0.012);
   basePlane.rotation.z = tiltZ;
   scene.add(basePlane);
 
@@ -538,9 +607,9 @@ export function viewSpot3D({ canvas, point, clubColors }) {
     }
     const sprayPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(stickerSize, stickerSize),
-      new THREE.MeshBasicMaterial({ map: spray.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 })
+      new THREE.MeshBasicMaterial({ map: spray.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2.2 })
     );
-    sprayPlane.position.set(offsetX, offsetY, stickerZ + 0.012);
+    sprayPlane.position.set(offsetX, offsetY, stickerZ + 0.018);
     sprayPlane.rotation.z = tiltZ;
     scene.add(sprayPlane);
   }
@@ -632,25 +701,23 @@ export function startSlap3D({
   const frontMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 1.32), new THREE.MeshBasicMaterial({ map: loadStickerTexture(newSticker), transparent: true }));
   const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 1.32), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 }));
   backMesh.rotation.y = Math.PI;
-  const linerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
-  const linerMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.34, 1.34), linerMat);
-  linerMesh.rotation.y = Math.PI; linerMesh.position.z = -0.015;
-  stickerGroup.add(frontMesh, backMesh, linerMesh);
+
+  const liner = createCurledLinerMesh();
+  stickerGroup.add(frontMesh, backMesh, liner.mesh);
   stickerGroup.position.set(0, 0.05, 1.9);
   scene.add(stickerGroup);
 
   let step = initialMode === 'rip' ? 'rip' : (initialMode === 'spray' && canSpray ? 'spray' : 'flip_to_back');
   let rotY = 0, peelProgress = 0, aimX = 0, aimY = stickerCenterY;
-  // Лёгкий естественный перекос при ручной поклейке
   let tiltZ = (Math.random() - 0.5) * 0.26;
   let scouted = false, scoutTimer = 0, lastUv = null, lastX = null, lastY = null, rafId = 0, slapAnim = null;
+  let linerRemoved = false;
 
   const raycaster = new THREE.Raycaster(), pointerNdc = new THREE.Vector2();
   const phaseEl = document.getElementById('slapPhase');
   const heatEl = document.getElementById('slapHeatBar');
   const keyRipBtn = document.getElementById('keyRipBtn');
   const sprayBtn = document.getElementById('sprayBtn');
-  const peelBtn = document.getElementById('peelBtn');
   const scoutBtn = document.getElementById('scoutBtn');
   const confirmBtn = document.getElementById('slapConfirmBtn');
 
@@ -668,7 +735,6 @@ export function startSlap3D({
     keyMesh.visible = isRip;
     canMesh.visible = isSpray;
 
-    peelBtn.classList.toggle('hidden', isRip || isSpray || step !== 'peel_ready');
     scoutBtn.disabled = isRip || isSpray || step !== 'aim' || scouted;
     scoutBtn.textContent = scouted ? 'Осмотрено' : 'Осмотреться';
     confirmBtn.disabled = isRip || isSpray || step !== 'aim';
@@ -684,8 +750,7 @@ export function startSlap3D({
       return;
     }
     if (step === 'flip_to_back') phaseEl.textContent = `1. Покрути стикер на белую сторону (${Math.round((rotY / Math.PI) * 100)}%)`;
-    else if (step === 'peel_ready') phaseEl.textContent = '2. Нажми «Снять защитный слой»';
-    else if (step === 'peeling') phaseEl.textContent = `2. Свайпни вверх (${Math.round(peelProgress * 100)}%)`;
+    else if (step === 'peeling') phaseEl.textContent = `2. Свайпни вверх — сними защитный слой (${Math.round(peelProgress * 100)}%)`;
     else if (step === 'flip_to_front') phaseEl.textContent = `3. Переверни обратно на лицо (${Math.round((1 - rotY / Math.PI) * 100)}%)`;
     else if (step === 'aim') phaseEl.textContent = scouted ? '4. Чисто — наведи и жми «Закрепить»' : '4. Наведи. Лучше нажать «Осмотреться» (без него 50/50)';
     else if (step === 'scouting') phaseEl.textContent = 'Осматриваемся по сторонам...';
@@ -739,17 +804,27 @@ export function startSlap3D({
     if (step === 'flip_to_back') {
       rotY = Math.min(Math.PI, Math.max(0, rotY + dx * 5.5));
       stickerGroup.rotation.y = rotY;
-      if (rotY >= Math.PI * 0.96) { rotY = Math.PI; stickerGroup.rotation.y = rotY; step = 'peel_ready'; }
+      if (rotY >= Math.PI * 0.96) {
+        rotY = Math.PI;
+        stickerGroup.rotation.y = rotY;
+        step = 'peeling';
+      }
     } else if (step === 'peeling') {
-      peelProgress = Math.min(1, Math.max(0, peelProgress - dy * 2.6));
-      linerMesh.position.y = peelProgress * 1.9;
-      linerMesh.position.z = -0.015 - peelProgress * 0.4;
-      linerMat.opacity = 1 - peelProgress;
-      if (peelProgress >= 1) { stickerGroup.remove(linerMesh); step = 'flip_to_front'; }
+      peelProgress = Math.min(1, Math.max(0, peelProgress - dy * 2.2));
+      liner.applyCurl(peelProgress);
+      if (peelProgress >= 0.96 && !linerRemoved) {
+        linerRemoved = true;
+        stickerGroup.remove(liner.mesh);
+        step = 'flip_to_front';
+      }
     } else if (step === 'flip_to_front') {
       rotY = Math.max(0, Math.min(Math.PI, rotY + dx * 5.5));
       stickerGroup.rotation.y = rotY;
-      if (rotY <= Math.PI * 0.04) { rotY = 0; stickerGroup.rotation.y = 0; step = 'aim'; }
+      if (rotY <= Math.PI * 0.04) {
+        rotY = 0;
+        stickerGroup.rotation.y = 0;
+        step = 'aim';
+      }
     } else if (step === 'aim') {
       aimX = Math.max(-1.7, Math.min(1.7, aimX + dx * 4.4));
       aimY = Math.max(-0.8, Math.min(1.45, aimY - dy * 3.4));
@@ -780,7 +855,6 @@ export function startSlap3D({
     cleanup(); onTagged?.({ sprayPct, offsetX: aimX, offsetY: aimY, tiltZ });
   }
 
-  function onPeelClick() { if (step === 'peel_ready') { step = 'peeling'; syncUi(); } }
   function onScoutClick() { if (step === 'aim' && !scouted) { step = 'scouting'; scoutTimer = 0; syncUi(); } }
 
   function onConfirm() {
@@ -799,7 +873,6 @@ export function startSlap3D({
   window.addEventListener('pointerup', onUp);
   keyRipBtn.addEventListener('click', onKeyRipClick);
   sprayBtn.addEventListener('click', onSprayClick);
-  peelBtn.addEventListener('click', onPeelClick);
   scoutBtn.addEventListener('click', onScoutClick);
   confirmBtn.addEventListener('click', onConfirm);
 
@@ -834,13 +907,12 @@ export function startSlap3D({
     window.removeEventListener('pointerup', onUp);
     keyRipBtn.removeEventListener('click', onKeyRipClick);
     sprayBtn.removeEventListener('click', onSprayClick);
-    peelBtn.removeEventListener('click', onPeelClick);
     scoutBtn.removeEventListener('click', onScoutClick);
     confirmBtn.removeEventListener('click', onConfirm);
     keyMesh.visible = false; canMesh.visible = false;
     keyRipBtn.classList.remove('key-active'); keyRipBtn.textContent = 'Содрать ключом';
     sprayBtn.classList.remove('spray-active'); sprayBtn.textContent = 'Затегать баллоном';
-    peelBtn.classList.add('hidden'); scoutBtn.disabled = true; scoutBtn.textContent = 'Осмотреться';
+    scoutBtn.disabled = true; scoutBtn.textContent = 'Осмотреться';
     confirmBtn.disabled = true;
     renderer.dispose();
   }
