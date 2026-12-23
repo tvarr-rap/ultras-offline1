@@ -90,18 +90,23 @@ export function mountSticker3DPicker(container, catalog, inventory, selectedCode
     edge.position.z = -0.0125;
 
     group.add(front, back, edge);
-    group.rotation.set(0.12, -0.25, 0);
+    const baseRotY = -0.18;
+    group.rotation.set(0.08, baseRotY, 0);
     scene.add(group);
 
-    let dragX = null, targetRotY = -0.25, raf = 0;
-    const onDown = e => { dragX = (e.touches ? e.touches[0] : e).clientX; };
+    let dragX = null, targetRotY = baseRotY, raf = 0;
+    const onDown = e => {
+      dragX = (e.touches ? e.touches[0] : e).clientX;
+    };
     const onMove = e => {
       if (dragX === null) return;
       const x = (e.touches ? e.touches[0] : e).clientX;
-      targetRotY += (x - dragX) * 0.025;
+      targetRotY = Math.max(-1.1, Math.min(1.1, targetRotY + (x - dragX) * 0.02));
       dragX = x;
     };
-    const onUp = () => { dragX = null; };
+    const onUp = () => {
+      dragX = null;
+    };
 
     cvs.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
@@ -114,8 +119,7 @@ export function mountSticker3DPicker(container, catalog, inventory, selectedCode
 
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      if (dragX === null) targetRotY += 0.008;
-      group.rotation.y += (targetRotY - group.rotation.y) * 0.14;
+      group.rotation.y += (targetRotY - group.rotation.y) * 0.16;
       renderer.render(scene, camera);
     };
     tick();
@@ -140,7 +144,6 @@ function createPaperResidueTexture() {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
-  // Клочки белой подложки и следы клея под рваным краем
   for (let i = 0; i < 85; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
@@ -217,7 +220,6 @@ function createRippedStickerCanvas(code, onUpdate) {
       const cx = x0 + dx * t;
       const cy = y0 + dy * t;
 
-      // Рваный шрам от ключа
       const baseR = 16 + Math.random() * 14;
       mctx.beginPath();
       const teeth = 14;
@@ -233,7 +235,6 @@ function createRippedStickerCanvas(code, onUpdate) {
       mctx.fillStyle = `rgba(0,0,0,${0.78 + Math.random() * 0.22})`;
       mctx.fill();
 
-      // Царапины-полосы вдоль движения
       mctx.strokeStyle = 'rgba(0,0,0,0.85)';
       mctx.lineWidth = 2 + Math.random() * 3;
       mctx.beginPath();
@@ -288,7 +289,6 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
     const x = u * size;
     const y = (1 - v) * size;
 
-    // Плотный центр + мягкий аэрозольный ореол
     const r = 28 + pressure * 16;
     const grad = ctx.createRadialGradient(x, y, 3, x, y, r);
     grad.addColorStop(0, `${colorHex}f0`);
@@ -299,7 +299,6 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Зерно краски
     ctx.fillStyle = `${colorHex}cc`;
     for (let i = 0; i < 28; i++) {
       const ang = Math.random() * Math.PI * 2;
@@ -307,7 +306,6 @@ function createSprayOverlayCanvas(colorHex, onUpdate) {
       ctx.fillRect(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 2.5, 2.5);
     }
 
-    // Накопление «мокрого слоя» для реалистичных потёков
     hctx.fillStyle = 'rgba(255,255,255,0.25)';
     hctx.beginPath();
     hctx.arc(x, y, 16, 0, Math.PI * 2);
@@ -435,19 +433,7 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
-export function startSlap3D({
-  canvas,
-  surface,
-  targetSticker,
-  newSticker,
-  initialMode = 'slap',
-  clubColor = '#38bdf8',
-  canSpray = true,
-  onComplete,
-  onRipped,
-  onTagged,
-  onBusted,
-}) {
+function buildStreetScene(canvas, surface) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
@@ -491,10 +477,106 @@ export function startSlap3D({
   const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat); rightBlock.position.set(7.5, 1.2, 2.2);
   scene.add(leftBlock, rightBlock);
 
+  return { renderer, scene, camera, wallZ };
+}
+
+export function viewSpot3D({ canvas, point, clubColors }) {
+  const { renderer, scene, camera, wallZ } = buildStreetScene(canvas, point.surface);
+
+  const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
+  const lastLayer = point.layers[point.layers.length - 1] || null;
+  const baseCode = lastLayer?.sticker || point.active_sticker;
+
+  const residuePlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(stickerSize, stickerSize),
+    new THREE.MeshBasicMaterial({ map: createPaperResidueTexture(), transparent: true, polygonOffset: true, polygonOffsetFactor: -0.5 })
+  );
+  residuePlane.position.set(0, stickerCenterY, stickerZ + 0.003);
+  scene.add(residuePlane);
+
+  const ripped = createRippedStickerCanvas(baseCode);
+  if (lastLayer?.action === 'ripped') {
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * 0.85 + 0.08;
+      const b = Math.random() * 0.85 + 0.08;
+      ripped.scratchSegment(a, b, Math.min(0.95, a + (Math.random() - 0.5) * 0.45), Math.min(0.95, b + (Math.random() - 0.5) * 0.45));
+    }
+  }
+
+  const basePlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(stickerSize, stickerSize),
+    new THREE.MeshBasicMaterial({
+      map: lastLayer?.action === 'ripped' ? ripped.texture : loadStickerTexture(point.active_sticker),
+      transparent: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  basePlane.position.set(0, stickerCenterY, stickerZ + 0.006);
+  scene.add(basePlane);
+
+  if (lastLayer?.action === 'tagged') {
+    const colorHex = clubColors[point.active_club] || '#38bdf8';
+    const spray = createSprayOverlayCanvas(colorHex);
+    for (let i = 0; i < 24; i++) {
+      spray.sprayAt(0.2 + Math.random() * 0.6, 0.2 + Math.random() * 0.6, 1.3);
+    }
+    const sprayPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(stickerSize, stickerSize),
+      new THREE.MeshBasicMaterial({ map: spray.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 })
+    );
+    sprayPlane.position.set(0, stickerCenterY, stickerZ + 0.012);
+    scene.add(sprayPlane);
+  }
+
+  let dragX = null, targetYaw = 0, rafId = 0;
+  const onDown = e => { dragX = (e.touches ? e.touches[0] : e).clientX; };
+  const onMove = e => {
+    if (dragX === null) return;
+    const x = (e.touches ? e.touches[0] : e).clientX;
+    targetYaw = Math.max(-0.65, Math.min(0.65, targetYaw - (x - dragX) * 0.006));
+    dragX = x;
+  };
+  const onUp = () => { dragX = null; };
+
+  canvas.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+
+  const loop = () => {
+    rafId = requestAnimationFrame(loop);
+    camera.rotation.y += (targetYaw - camera.rotation.y) * 0.12;
+    renderer.render(scene, camera);
+  };
+  loop();
+
+  return () => {
+    cancelAnimationFrame(rafId);
+    canvas.removeEventListener('pointerdown', onDown);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    renderer.dispose();
+  };
+}
+
+export function startSlap3D({
+  canvas,
+  surface,
+  targetSticker,
+  newSticker,
+  initialMode = 'slap',
+  clubColor = '#38bdf8',
+  canSpray = true,
+  onComplete,
+  onRipped,
+  onTagged,
+  onBusted,
+}) {
+  const { renderer, scene, camera, wallZ } = buildStreetScene(canvas, surface);
+
   const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
   let rippedPct = 0, sprayPct = 0;
 
-  // Подложка / остатки бумаги под сдираемым стикером
   const residuePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(stickerSize, stickerSize),
     new THREE.MeshBasicMaterial({ map: createPaperResidueTexture(), transparent: true, polygonOffset: true, polygonOffsetFactor: -0.5 })
