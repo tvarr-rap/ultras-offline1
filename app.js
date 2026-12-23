@@ -149,8 +149,7 @@ function launch3DAction(point, code, initialMode = 'slap') {
     clubColor,
     canSpray: (state.player.paint || 0) > 0,
     onComplete: ({ coverage, heatGain, offsetX, offsetY, tiltZ }) => {
-      cleanup3D?.();
-      cleanup3D = null;
+      cleanup3D?.(); cleanup3D = null;
       modal.classList.add('hidden');
 
       state.inventory[code] -= 1;
@@ -165,16 +164,11 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += Math.max(10, Math.round(coverage * 100));
       state.logs.unshift(`Перебил «${point.title}» на ${code} (+${Math.round(coverage * 100)} pts)`);
 
-      save();
-      renderHud();
-      renderInventory();
-      renderPoints();
-      renderLogs();
+      save(); renderHud(); renderInventory(); renderPoints(); renderLogs();
       openSpotSheet(point);
     },
     onRipped: ({ rippedPct, offsetX, offsetY, tiltZ }) => {
-      cleanup3D?.();
-      cleanup3D = null;
+      cleanup3D?.(); cleanup3D = null;
       modal.classList.add('hidden');
 
       point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'ripped', offsetX, offsetY, tiltZ });
@@ -183,15 +177,11 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += bonus;
       state.logs.unshift(`Содрал ключом «${point.title}» (${rippedPct}%, +${bonus} pts)`);
 
-      save();
-      renderHud();
-      renderPoints();
-      renderLogs();
+      save(); renderHud(); renderPoints(); renderLogs();
       openSpotSheet(point);
     },
     onTagged: ({ sprayPct, offsetX, offsetY, tiltZ }) => {
-      cleanup3D?.();
-      cleanup3D = null;
+      cleanup3D?.(); cleanup3D = null;
       modal.classList.add('hidden');
 
       state.player.paint = Math.max(0, (state.player.paint || 0) - 1);
@@ -204,15 +194,11 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += pts;
       state.logs.unshift(`Затегал «${point.title}» (${sprayPct}%, +${pts} pts)`);
 
-      save();
-      renderHud();
-      renderPoints();
-      renderLogs();
+      save(); renderHud(); renderPoints(); renderLogs();
       openSpotSheet(point);
     },
     onBusted: () => {
-      cleanup3D?.();
-      cleanup3D = null;
+      cleanup3D?.(); cleanup3D = null;
       modal.classList.add('hidden');
       closeSpotSheet();
 
@@ -220,10 +206,7 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state = defaultState();
       save();
 
-      renderHud();
-      renderInventory();
-      renderPoints();
-      renderLogs();
+      renderHud(); renderInventory(); renderPoints(); renderLogs();
       document.getElementById('bustModal').classList.remove('hidden');
     },
   });
@@ -239,8 +222,7 @@ function openSticker3DPicker(point) {
     state.selectedSticker = code;
     save();
     renderInventory();
-    cleanupPicker?.();
-    cleanupPicker = null;
+    cleanupPicker?.(); cleanupPicker = null;
     modal.classList.add('hidden');
     launch3DAction(point, code, 'slap');
   });
@@ -255,8 +237,7 @@ function openInspectModal(point) {
     : (lastLayer?.action === 'tagged' ? 'затегано баллоном' : (lastLayer?.action === 'over' ? 'перебито стикером' : 'исходный слой'));
 
   document.getElementById('inspectTitle').textContent = `${point.title} — ${statusText}`;
-  cleanupSpotView?.();
-  cleanupSpotView = null;
+  cleanupSpotView?.(); cleanupSpotView = null;
 
   body.innerHTML = `<canvas id="spotViewCanvas"></canvas>`;
   modal.classList.remove('hidden');
@@ -285,13 +266,11 @@ document.getElementById('spotInspectBtn').onclick = () => {
 };
 
 document.getElementById('pickerCloseBtn').onclick = () => {
-  cleanupPicker?.();
-  cleanupPicker = null;
+  cleanupPicker?.(); cleanupPicker = null;
   document.getElementById('pickerModal').classList.add('hidden');
 };
 document.getElementById('inspectCloseBtn').onclick = () => {
-  cleanupSpotView?.();
-  cleanupSpotView = null;
+  cleanupSpotView?.(); cleanupSpotView = null;
   document.getElementById('inspectModal').classList.add('hidden');
 };
 
@@ -310,9 +289,7 @@ document.getElementById('swapBtn').onclick = () => {
   state.inventory[offer] -= 1;
   state.inventory[want] = (state.inventory[want] || 0) + 1;
   state.logs.unshift(`Обменял ${offer} → ${want}`);
-  save();
-  renderInventory();
-  renderLogs();
+  save(); renderInventory(); renderLogs();
 };
 
 document.getElementById('respawnBtn').onclick = () => {
@@ -320,25 +297,18 @@ document.getElementById('respawnBtn').onclick = () => {
   state.player.glue = Math.max(state.player.glue, 3);
   state.player.paint = Math.max(state.player.paint || 0, 2);
   closeSpotSheet();
-  save();
-  renderPoints();
-  renderHud();
+  save(); renderPoints(); renderHud();
 };
 
 document.getElementById('resetSaveBtn').onclick = () => {
   localStorage.removeItem(SAVE_KEY);
   state = defaultState();
   closeSpotSheet();
-  save();
-  renderHud();
-  renderInventory();
-  renderPoints();
-  renderLogs();
+  save(); renderHud(); renderInventory(); renderPoints(); renderLogs();
 };
 
 document.getElementById('slapCancelBtn').onclick = () => {
-  cleanup3D?.();
-  cleanup3D = null;
+  cleanup3D?.(); cleanup3D = null;
   document.getElementById('slapModal').classList.add('hidden');
 };
 
