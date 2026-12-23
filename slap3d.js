@@ -433,16 +433,23 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
+function resizeRendererToDisplaySize(renderer, camera, canvas) {
+  const w = Math.max(1, canvas.clientWidth);
+  const h = Math.max(1, canvas.clientHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+
 function buildStreetScene(canvas, surface) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
-
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x1e293b, 0.045);
 
-  const camera = new THREE.PerspectiveCamera(55, canvas.clientWidth / canvas.clientHeight, 0.1, 80);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 80);
   camera.position.set(0, 0.15, 4.3);
+  resizeRendererToDisplaySize(renderer, camera, canvas);
 
   scene.add(new THREE.HemisphereLight(0xcbd5e1, 0x1e1b18, 1.15));
   const sun = new THREE.DirectionalLight(0xfff1d6, 1.25);
@@ -477,15 +484,22 @@ function buildStreetScene(canvas, surface) {
   const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.5, 9), sideMat); rightBlock.position.set(7.5, 1.2, 2.2);
   scene.add(leftBlock, rightBlock);
 
-  return { renderer, scene, camera, wallZ };
+  const onResize = () => resizeRendererToDisplaySize(renderer, camera, canvas);
+  window.addEventListener('resize', onResize);
+
+  return { renderer, scene, camera, wallZ, onResize };
 }
 
 export function viewSpot3D({ canvas, point, clubColors }) {
-  const { renderer, scene, camera, wallZ } = buildStreetScene(canvas, point.surface);
+  const { renderer, scene, camera, wallZ, onResize } = buildStreetScene(canvas, point.surface);
 
   const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
   const lastLayer = point.layers[point.layers.length - 1] || null;
   const baseCode = lastLayer?.sticker || point.active_sticker;
+
+  const offsetX = lastLayer?.offsetX ?? point.offsetX ?? 0;
+  const offsetY = lastLayer?.offsetY ?? point.offsetY ?? stickerCenterY;
+  const tiltZ = lastLayer?.tiltZ ?? point.tiltZ ?? 0;
 
   const residuePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(stickerSize, stickerSize),
@@ -512,7 +526,8 @@ export function viewSpot3D({ canvas, point, clubColors }) {
       polygonOffsetFactor: -1,
     })
   );
-  basePlane.position.set(0, stickerCenterY, stickerZ + 0.006);
+  basePlane.position.set(offsetX, offsetY, stickerZ + 0.006);
+  basePlane.rotation.z = tiltZ;
   scene.add(basePlane);
 
   if (lastLayer?.action === 'tagged') {
@@ -525,7 +540,8 @@ export function viewSpot3D({ canvas, point, clubColors }) {
       new THREE.PlaneGeometry(stickerSize, stickerSize),
       new THREE.MeshBasicMaterial({ map: spray.texture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 })
     );
-    sprayPlane.position.set(0, stickerCenterY, stickerZ + 0.012);
+    sprayPlane.position.set(offsetX, offsetY, stickerZ + 0.012);
+    sprayPlane.rotation.z = tiltZ;
     scene.add(sprayPlane);
   }
 
@@ -552,6 +568,7 @@ export function viewSpot3D({ canvas, point, clubColors }) {
 
   return () => {
     cancelAnimationFrame(rafId);
+    window.removeEventListener('resize', onResize);
     canvas.removeEventListener('pointerdown', onDown);
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
@@ -572,7 +589,7 @@ export function startSlap3D({
   onTagged,
   onBusted,
 }) {
-  const { renderer, scene, camera, wallZ } = buildStreetScene(canvas, surface);
+  const { renderer, scene, camera, wallZ, onResize } = buildStreetScene(canvas, surface);
 
   const stickerSize = 1.45, stickerCenterY = 0.25, stickerZ = wallZ + 0.19;
   let rippedPct = 0, sprayPct = 0;
@@ -624,6 +641,8 @@ export function startSlap3D({
 
   let step = initialMode === 'rip' ? 'rip' : (initialMode === 'spray' && canSpray ? 'spray' : 'flip_to_back');
   let rotY = 0, peelProgress = 0, aimX = 0, aimY = stickerCenterY;
+  // Лёгкий естественный перекос при ручной поклейке
+  let tiltZ = (Math.random() - 0.5) * 0.26;
   let scouted = false, scoutTimer = 0, lastUv = null, lastX = null, lastY = null, rafId = 0, slapAnim = null;
 
   const raycaster = new THREE.Raycaster(), pointerNdc = new THREE.Vector2();
@@ -734,6 +753,8 @@ export function startSlap3D({
     } else if (step === 'aim') {
       aimX = Math.max(-1.7, Math.min(1.7, aimX + dx * 4.4));
       aimY = Math.max(-0.8, Math.min(1.45, aimY - dy * 3.4));
+      tiltZ = Math.max(-0.45, Math.min(0.45, tiltZ - dx * 0.45));
+      stickerGroup.rotation.z = tiltZ;
       stickerGroup.position.set(aimX, aimY, wallZ + 0.22);
     }
     syncUi();
@@ -745,7 +766,7 @@ export function startSlap3D({
     if (step === 'scouting' || step === 'slapping') return;
     if (step !== 'rip') { step = 'rip'; syncUi(); return; }
     if (rippedPct < 65) return alert(`Содрано только ${rippedPct}%. Проведи ключом ещё по остаткам.`);
-    cleanup(); onRipped?.({ rippedPct });
+    cleanup(); onRipped?.({ rippedPct, offsetX: aimX, offsetY: aimY, tiltZ });
   }
 
   function onSprayClick() {
@@ -756,7 +777,7 @@ export function startSlap3D({
     }
     if (sprayPct < 35) return alert(`Покрыто только ${sprayPct}%. Залей стикер хотя бы на 35%.`);
     if (!scouted && Math.random() < 0.5) { cleanup(); onBusted?.(); return; }
-    cleanup(); onTagged?.({ sprayPct });
+    cleanup(); onTagged?.({ sprayPct, offsetX: aimX, offsetY: aimY, tiltZ });
   }
 
   function onPeelClick() { if (step === 'peel_ready') { step = 'peeling'; syncUi(); } }
@@ -795,7 +816,7 @@ export function startSlap3D({
       if (slapAnim.t >= 1) {
         const finalCoverage = slapAnim.coverage;
         cleanup();
-        onComplete({ coverage: finalCoverage, heatGain: scouted ? 0 : 15 });
+        onComplete({ coverage: finalCoverage, heatGain: scouted ? 0 : 15, offsetX: aimX, offsetY: aimY, tiltZ });
         return;
       }
     }
@@ -807,6 +828,7 @@ export function startSlap3D({
 
   function cleanup() {
     cancelAnimationFrame(rafId);
+    window.removeEventListener('resize', onResize);
     canvas.removeEventListener('pointerdown', onDown);
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
