@@ -148,15 +148,18 @@ function launch3DAction(point, code, initialMode = 'slap') {
     initialMode,
     clubColor,
     canSpray: (state.player.paint || 0) > 0,
-    onComplete: ({ coverage, heatGain }) => {
+    onComplete: ({ coverage, heatGain, offsetX, offsetY, tiltZ }) => {
       cleanup3D?.();
       cleanup3D = null;
       modal.classList.add('hidden');
 
       state.inventory[code] -= 1;
-      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'over' });
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'over', offsetX, offsetY, tiltZ });
       point.active_sticker = code;
       point.active_club = state.player.club;
+      point.offsetX = offsetX;
+      point.offsetY = offsetY;
+      point.tiltZ = tiltZ;
       state.player.glue -= 1;
       state.player.heat = Math.min(100, state.player.heat + heatGain);
       state.player.score += Math.max(10, Math.round(coverage * 100));
@@ -169,12 +172,12 @@ function launch3DAction(point, code, initialMode = 'slap') {
       renderLogs();
       openSpotSheet(point);
     },
-    onRipped: ({ rippedPct }) => {
+    onRipped: ({ rippedPct, offsetX, offsetY, tiltZ }) => {
       cleanup3D?.();
       cleanup3D = null;
       modal.classList.add('hidden');
 
-      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'ripped' });
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'ripped', offsetX, offsetY, tiltZ });
       point.active_club = 'neutral';
       const bonus = Math.round(rippedPct * 0.5);
       state.player.score += bonus;
@@ -186,14 +189,17 @@ function launch3DAction(point, code, initialMode = 'slap') {
       renderLogs();
       openSpotSheet(point);
     },
-    onTagged: ({ sprayPct }) => {
+    onTagged: ({ sprayPct, offsetX, offsetY, tiltZ }) => {
       cleanup3D?.();
       cleanup3D = null;
       modal.classList.add('hidden');
 
       state.player.paint = Math.max(0, (state.player.paint || 0) - 1);
-      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'tagged' });
+      point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'tagged', offsetX, offsetY, tiltZ });
       point.active_club = state.player.club;
+      point.offsetX = offsetX;
+      point.offsetY = offsetY;
+      point.tiltZ = tiltZ;
       const pts = Math.max(15, Math.round(sprayPct * 0.9));
       state.player.score += pts;
       state.logs.unshift(`Затегал «${point.title}» (${sprayPct}%, +${pts} pts)`);
@@ -252,7 +258,7 @@ function openInspectModal(point) {
   cleanupSpotView?.();
   cleanupSpotView = null;
 
-  body.innerHTML = `<canvas id="spotViewCanvas" style="width:100%;height:100%;display:block;"></canvas>`;
+  body.innerHTML = `<canvas id="spotViewCanvas"></canvas>`;
   modal.classList.remove('hidden');
 
   const cvs = document.getElementById('spotViewCanvas');
