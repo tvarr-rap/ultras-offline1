@@ -1,5 +1,5 @@
 import { CLUB_COLORS, CLUB_PACKS, createFakeMap, generateEnemyPoints } from './fake_map.js';
-import { mountSticker3DPicker, startSlap3D, stickerFallbackUrl } from './slap3d.js';
+import { mountSticker3DPicker, startSlap3D, stickerFallbackUrl, viewSpot3D } from './slap3d.js';
 
 const L = window.L;
 const SAVE_KEY = 'ultras_offline_v1';
@@ -38,6 +38,7 @@ function save() {
 const fakeMap = createFakeMap('map');
 let cleanup3D = null;
 let cleanupPicker = null;
+let cleanupSpotView = null;
 let activePoint = null;
 
 function renderHud() {
@@ -148,7 +149,8 @@ function launch3DAction(point, code, initialMode = 'slap') {
     clubColor,
     canSpray: (state.player.paint || 0) > 0,
     onComplete: ({ coverage, heatGain }) => {
-      cleanup3D?.(); cleanup3D = null;
+      cleanup3D?.();
+      cleanup3D = null;
       modal.classList.add('hidden');
 
       state.inventory[code] -= 1;
@@ -160,11 +162,16 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += Math.max(10, Math.round(coverage * 100));
       state.logs.unshift(`Перебил «${point.title}» на ${code} (+${Math.round(coverage * 100)} pts)`);
 
-      save(); renderHud(); renderInventory(); renderPoints(); renderLogs();
+      save();
+      renderHud();
+      renderInventory();
+      renderPoints();
+      renderLogs();
       openSpotSheet(point);
     },
     onRipped: ({ rippedPct }) => {
-      cleanup3D?.(); cleanup3D = null;
+      cleanup3D?.();
+      cleanup3D = null;
       modal.classList.add('hidden');
 
       point.layers.push({ sticker: point.active_sticker, club: point.active_club, action: 'ripped' });
@@ -173,11 +180,15 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += bonus;
       state.logs.unshift(`Содрал ключом «${point.title}» (${rippedPct}%, +${bonus} pts)`);
 
-      save(); renderHud(); renderPoints(); renderLogs();
+      save();
+      renderHud();
+      renderPoints();
+      renderLogs();
       openSpotSheet(point);
     },
     onTagged: ({ sprayPct }) => {
-      cleanup3D?.(); cleanup3D = null;
+      cleanup3D?.();
+      cleanup3D = null;
       modal.classList.add('hidden');
 
       state.player.paint = Math.max(0, (state.player.paint || 0) - 1);
@@ -187,11 +198,15 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state.player.score += pts;
       state.logs.unshift(`Затегал «${point.title}» (${sprayPct}%, +${pts} pts)`);
 
-      save(); renderHud(); renderPoints(); renderLogs();
+      save();
+      renderHud();
+      renderPoints();
+      renderLogs();
       openSpotSheet(point);
     },
     onBusted: () => {
-      cleanup3D?.(); cleanup3D = null;
+      cleanup3D?.();
+      cleanup3D = null;
       modal.classList.add('hidden');
       closeSpotSheet();
 
@@ -199,7 +214,10 @@ function launch3DAction(point, code, initialMode = 'slap') {
       state = defaultState();
       save();
 
-      renderHud(); renderInventory(); renderPoints(); renderLogs();
+      renderHud();
+      renderInventory();
+      renderPoints();
+      renderLogs();
       document.getElementById('bustModal').classList.remove('hidden');
     },
   });
@@ -215,7 +233,8 @@ function openSticker3DPicker(point) {
     state.selectedSticker = code;
     save();
     renderInventory();
-    cleanupPicker?.(); cleanupPicker = null;
+    cleanupPicker?.();
+    cleanupPicker = null;
     modal.classList.add('hidden');
     launch3DAction(point, code, 'slap');
   });
@@ -224,35 +243,20 @@ function openSticker3DPicker(point) {
 function openInspectModal(point) {
   const modal = document.getElementById('inspectModal');
   const body = document.getElementById('inspectBody');
-  document.getElementById('inspectTitle').textContent = `Спот: ${point.title}`;
+  const lastLayer = point.layers[point.layers.length - 1];
+  const statusText = lastLayer?.action === 'ripped'
+    ? 'содрано ключом'
+    : (lastLayer?.action === 'tagged' ? 'затегано баллоном' : (lastLayer?.action === 'over' ? 'перебито стикером' : 'исходный слой'));
 
-  const fallback = stickerFallbackUrl(point.active_sticker);
-  const currentHtml = `
-    <div class="layer-card">
-      <img src="./stickers/${point.active_sticker}.png" onerror="this.onerror=null;this.src='${fallback}';" />
-      <div>
-        <div><strong>Текущий слой:</strong> ${point.active_sticker} (${point.active_club.toUpperCase()})</div>
-        <div class="spot-meta">Поверхность: ${point.surface}</div>
-      </div>
-    </div>`;
+  document.getElementById('inspectTitle').textContent = `${point.title} — ${statusText}`;
+  cleanupSpotView?.();
+  cleanupSpotView = null;
 
-  const historyHtml = point.layers.length
-    ? point.layers.slice().reverse().map((l, idx) => {
-        const fb = stickerFallbackUrl(l.sticker);
-        const tag = l.action === 'ripped' ? 'содрано ключом' : (l.action === 'tagged' ? 'затегано' : 'перебито');
-        return `
-          <div class="layer-card">
-            <img src="./stickers/${l.sticker}.png" onerror="this.onerror=null;this.src='${fb}';" />
-            <div>
-              <div><strong>#${point.layers.length - idx}</strong> · ${l.sticker} (${l.club.toUpperCase()})</div>
-              <div class="spot-meta">Статус: ${tag}</div>
-            </div>
-          </div>`;
-      }).join('')
-    : '<div class="hint">Слоёв под низом пока нет.</div>';
-
-  body.innerHTML = currentHtml + historyHtml;
+  body.innerHTML = `<canvas id="spotViewCanvas" style="width:100%;height:100%;display:block;"></canvas>`;
   modal.classList.remove('hidden');
+
+  const cvs = document.getElementById('spotViewCanvas');
+  cleanupSpotView = viewSpot3D({ canvas: cvs, point, clubColors: CLUB_COLORS });
 }
 
 document.getElementById('spotCloseBtn').onclick = closeSpotSheet;
@@ -275,10 +279,13 @@ document.getElementById('spotInspectBtn').onclick = () => {
 };
 
 document.getElementById('pickerCloseBtn').onclick = () => {
-  cleanupPicker?.(); cleanupPicker = null;
+  cleanupPicker?.();
+  cleanupPicker = null;
   document.getElementById('pickerModal').classList.add('hidden');
 };
 document.getElementById('inspectCloseBtn').onclick = () => {
+  cleanupSpotView?.();
+  cleanupSpotView = null;
   document.getElementById('inspectModal').classList.add('hidden');
 };
 
@@ -297,7 +304,9 @@ document.getElementById('swapBtn').onclick = () => {
   state.inventory[offer] -= 1;
   state.inventory[want] = (state.inventory[want] || 0) + 1;
   state.logs.unshift(`Обменял ${offer} → ${want}`);
-  save(); renderInventory(); renderLogs();
+  save();
+  renderInventory();
+  renderLogs();
 };
 
 document.getElementById('respawnBtn').onclick = () => {
@@ -305,18 +314,25 @@ document.getElementById('respawnBtn').onclick = () => {
   state.player.glue = Math.max(state.player.glue, 3);
   state.player.paint = Math.max(state.player.paint || 0, 2);
   closeSpotSheet();
-  save(); renderPoints(); renderHud();
+  save();
+  renderPoints();
+  renderHud();
 };
 
 document.getElementById('resetSaveBtn').onclick = () => {
   localStorage.removeItem(SAVE_KEY);
   state = defaultState();
   closeSpotSheet();
-  save(); renderHud(); renderInventory(); renderPoints(); renderLogs();
+  save();
+  renderHud();
+  renderInventory();
+  renderPoints();
+  renderLogs();
 };
 
 document.getElementById('slapCancelBtn').onclick = () => {
-  cleanup3D?.(); cleanup3D = null;
+  cleanup3D?.();
+  cleanup3D = null;
   document.getElementById('slapModal').classList.add('hidden');
 };
 
